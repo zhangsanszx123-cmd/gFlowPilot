@@ -13,6 +13,7 @@ import {
 import { ensureClassicComposer } from "./settings-apply.js";
 import {
   openModelMenu,
+  openRatioMenu,
   openSettings,
   parseCredits,
   parseModelItem,
@@ -47,7 +48,7 @@ async function setMode(page: Page, mode: JobType): Promise<void> {
 async function selectModel(page: Page, index: number): Promise<void> {
   await openSettings(page);
   await openModelMenu(page);
-  await clickRobust(selectors.modelMenuItems.locate(page).nth(index));
+  await selectors.modelMenuItems.locate(page).nth(index).click({ force: true, timeout: 3000 });
   await page.waitForTimeout(500);
   await openSettings(page);
 }
@@ -61,6 +62,7 @@ async function readMenu(page: Page) {
 }
 
 async function ratiosAvailable(page: Page): Promise<string[]> {
+  const menu = await openRatioMenu(page);
   const found: string[] = [];
   for (const ratio of Object.keys(RATIO_ICON)) {
     const chip = ratioChip(page, ratio).first();
@@ -70,6 +72,11 @@ async function ratiosAvailable(page: Page): Promise<string[]> {
     ) {
       found.push(ratio);
     }
+  }
+  if (menu) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    await openSettings(page);
   }
   return found;
 }
@@ -120,8 +127,13 @@ async function restore(page: Page, original: TriggerSettings, modelName: string)
   if (index >= 0) await selectModel(page, index);
   const exact = (chips: Locator, text: string) =>
     chips.filter({ hasText: new RegExp(`^${text}$`) });
+  if (original.ratio) {
+    await openRatioMenu(page);
+    const ratio = ratioChip(page, original.ratio).first();
+    if (await ratio.isVisible().catch(() => false)) await clickRobust(ratio);
+    else await page.keyboard.press("Escape");
+  }
   const targets: (Locator | undefined)[] = [
-    original.ratio ? ratioChip(page, original.ratio) : undefined,
     original.resolution ? exact(resolutionChips(page), original.resolution) : undefined,
     original.durationSec ? exact(durationChips(page), `${original.durationSec}s`) : undefined,
     original.outputs ? outputChip(page, original.outputs) : undefined,

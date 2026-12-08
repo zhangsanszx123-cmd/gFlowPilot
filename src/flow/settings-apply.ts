@@ -15,6 +15,7 @@ import {
 } from "./selectors.js";
 import {
   openModelMenu,
+  openRatioMenu,
   openSettings,
   parseCredits,
   parseModelItem,
@@ -187,7 +188,7 @@ async function chooseModel(
     await dismissOverlays(page);
     throw optionNotAvailable("model", wanted, names);
   }
-  await clickRobust(selectors.modelMenuItems.locate(page).nth(index));
+  await selectors.modelMenuItems.locate(page).nth(index).click({ force: true, timeout: 3000 });
   await page.waitForTimeout(500);
   await openSettings(page);
   return replaced ? { replaced } : {};
@@ -259,6 +260,7 @@ export async function applySettings(
     : {};
   const wantedModel = replaced ?? request.model;
   if (request.ratio) {
+    await openRatioMenu(page);
     const ratios = Object.keys(RATIO_ICON);
     const offered = async () => {
       const found: string[] = [];

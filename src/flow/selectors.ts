@@ -158,15 +158,18 @@ export const selectors = {
     locate: (page) => page.getByText(CREDITS_RE),
   },
   modelDropdown: {
-    describe: "Model dropdown button (arrow_drop_down), not the settings trigger",
+    describe: "Model dropdown, excluding settings and aspect ratio triggers",
     locate: (page) =>
       page
-        .locator(`button:not([aria-label="${SETTINGS_TRIGGER_LABEL}"])`)
-        .filter({ hasText: /arrow_drop_down/ }),
+        .locator(
+          `button:not([aria-label="${SETTINGS_TRIGGER_LABEL}"]):not([aria-label^="Aspect ratio:"]):not(.aspect-ratio-menu-trigger)`,
+        )
+        .filter({ hasText: /arrow_drop_down/ })
+        .filter({ visible: true }),
   },
   modelMenuItems: {
     describe: "Items of the open model menu",
-    locate: (page) => page.locator("[role=menuitem]"),
+    locate: (page) => page.locator("[role=menuitem]").filter({ visible: true }),
   },
   radixLayer: {
     describe: "Open Radix popper or menu layer",
@@ -293,7 +296,9 @@ export const PROJECT_PAGE_SELECTORS = ["promptBox", "submitButton", "settingsTri
 export const modeButton = (page: Page, mode: "video" | "image") =>
   chip(page, mode === "video" ? /Video$/ : /Image$/);
 export const ratioChip = (page: Page, ratio: string) =>
-  chip(page, new RegExp(`^${RATIO_ICON[ratio]}`));
+  chip(page, new RegExp(`^${RATIO_ICON[ratio]}`)).or(
+    page.getByRole("menuitemradio", { name: new RegExp(`^${ratio}(?:\\s|$)`) }),
+  );
 export const resolutionChips = (page: Page) => chip(page, RESOLUTION_CHIP_RE);
 export const durationChips = (page: Page) => chip(page, DURATION_CHIP_RE);
 export const outputChip = (page: Page, n: number) => chip(page, new RegExp(`^x${n}$`));

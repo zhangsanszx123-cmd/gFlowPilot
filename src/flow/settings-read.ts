@@ -84,14 +84,29 @@ export async function openSettings(page: Page): Promise<void> {
 }
 
 export async function readSettingsTrigger(page: Page): Promise<TriggerSettings> {
-  return parseSettingsTrigger(
+  const settings = parseSettingsTrigger(
     (await selectors.settingsTrigger.locate(page).first().textContent()) ?? "",
   );
+  // The new ratio menu supports more shapes than the summary's generic crop icon.
+  const ratio = await page
+    .getByRole("button", { name: /^Aspect ratio:/ })
+    .getAttribute("aria-label", { timeout: 500 })
+    .catch(() => null);
+  if (ratio) settings.ratio = ratio.replace(/^Aspect ratio:\s*/, "").trim();
+  return settings;
 }
 
 /** Opens the model dropdown (the settings popover must be open). */
 export async function openModelMenu(page: Page): Promise<void> {
-  await clickRobust(selectors.modelDropdown.locate(page));
+  if (
+    await selectors.modelMenuItems
+      .locate(page)
+      .first()
+      .isVisible()
+      .catch(() => false)
+  )
+    return;
+  await selectors.modelDropdown.locate(page).first().click({ force: true, timeout: 5000 });
   await selectors.modelMenuItems
     .locate(page)
     .first()
@@ -105,4 +120,13 @@ export async function openModelMenu(page: Page): Promise<void> {
 export async function readModelMenu(page: Page): Promise<MenuModel[]> {
   const texts = await selectors.modelMenuItems.locate(page).allTextContents();
   return texts.map(parseModelItem).filter((m) => m.name);
+}
+
+/** Opens the new image ratio menu; older image/video UIs use inline chips. */
+export async function openRatioMenu(page: Page): Promise<boolean> {
+  const trigger = page.getByRole("button", { name: /^Aspect ratio:/ });
+  if (!(await trigger.isVisible().catch(() => false))) return false;
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await clickRobust(trigger);
+  await page.getByRole("menuitemradio").first().waitFor({ state: "visible", timeout: 3000 });
+  return true;
 }
