@@ -52,6 +52,17 @@ describe("parseCredits", () => {
 });
 
 describe("parseModelItem", () => {
+  it("removes retirement badges but preserves the model family and version", () => {
+    expect(parseModelItem("Omni 1.1 Flash\nLeaving Dec 8").name).toBe("Omni 1.1 Flash");
+    expect(parseModelItem("volume_upVeo 3.1 - Fast Leaving Dec 8")).toEqual({
+      name: "Veo 3.1 - Fast",
+      audio: true,
+    });
+    expect(parseModelItem("Omni 1.1 Flash Leaving Dec 8, 2026 arrow_drop_down").name).toBe(
+      "Omni 1.1 Flash",
+    );
+    expect(parseModelItem("Nano Banana Pro").name).toBe("Nano Banana Pro");
+  });
   it("detects the audio icon", () => {
     expect(parseModelItem("volume_up Veo 3.1 - Fast")).toEqual({
       name: "Veo 3.1 - Fast",

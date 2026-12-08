@@ -13,6 +13,7 @@ import type { JobStore } from "../core/jobs.js";
 import type { JobQueue } from "../core/queue.js";
 import { JobRequest, MediaDownloadRequest, type UpdateInfo } from "../core/schemas.js";
 import { isAuthorized } from "./auth.js";
+import { uiCss, uiHtml, uiScript } from "./ui.js";
 
 export interface HttpDeps {
   driver: FlowDriver;
@@ -64,7 +65,7 @@ function isLocalHost(host: string | undefined, port: number): boolean {
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
 }
 
@@ -135,6 +136,10 @@ export function createHttpServer(deps: HttpDeps): http.Server {
   }
 
   async function route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     // Runs before the public route and the token check: a request aimed at another
     // Host is not for us, whatever it carries.
     const address = server.address() as AddressInfo | null;
@@ -149,6 +154,38 @@ export function createHttpServer(deps: HttpDeps): http.Server {
 
     if (is("GET", 1, "health")) return send(res, 200, { ok: true, version: deps.version });
     deps.onActivity();
+    if (method === "GET" && parts.length === 0) {
+      res.writeHead(302, { location: "/ui" });
+      res.end();
+      return;
+    }
+    if (method === "GET" && a === "ui") {
+      const asset =
+        parts.length === 1
+          ? { type: "text/html; charset=utf-8", body: uiHtml }
+          : parts.length === 2 && b === "style.css"
+            ? { type: "text/css; charset=utf-8", body: uiCss }
+            : parts.length === 2 && b === "app.js"
+              ? { type: "text/javascript; charset=utf-8", body: uiScript }
+              : undefined;
+      if (!asset) throw notFound();
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      );
+      res.writeHead(200, { "content-type": asset.type });
+      res.end(asset.body);
+      return;
+    }
+    if (is("POST", 2, "ui") && b === "session") {
+      // Only our same-origin page may bootstrap. Never expose the token in HTML, URLs or storage.
+      const origin = `http://${req.headers.host}`;
+      const site = req.headers["sec-fetch-site"];
+      if (req.headers.origin !== origin || (site !== undefined && site !== "same-origin")) {
+        throw new HttpError(403, "bad_origin", "Open the UI from this local service.");
+      }
+      return send(res, 200, { token: deps.token });
+    }
     if (!isAuthorized(req.headers.authorization, deps.token)) {
       throw new HttpError(401, "unauthorized", t("server.http.unauthorized"));
     }
@@ -227,7 +264,10 @@ export function createHttpServer(deps: HttpDeps): http.Server {
       return send(res, 200, setConfigValue(b!, body.value, deps.configDir));
     }
     if (is("POST", 1, "shutdown")) {
-      res.writeHead(200, { "content-type": "application/json", connection: "close" });
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        connection: "close",
+      });
       res.end(JSON.stringify({ ok: true }), () => deps.onShutdown());
       return;
     }

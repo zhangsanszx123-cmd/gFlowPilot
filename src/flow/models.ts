@@ -19,6 +19,7 @@ import {
   parseModelItem,
   readModelMenu,
   readSettingsTrigger,
+  selectModelMenuItem,
   type TriggerSettings,
 } from "./settings-read.js";
 
@@ -48,9 +49,8 @@ async function setMode(page: Page, mode: JobType): Promise<void> {
 async function selectModel(page: Page, index: number): Promise<void> {
   await openSettings(page);
   await openModelMenu(page);
-  await selectors.modelMenuItems.locate(page).nth(index).click({ force: true, timeout: 3000 });
-  await page.waitForTimeout(500);
-  await openSettings(page);
+  const items = await readModelMenu(page);
+  await selectModelMenuItem(page, items[index]!.name);
 }
 
 async function readMenu(page: Page) {

@@ -63,6 +63,19 @@ This checks that Chrome is running, the API connection works, and you're signed 
 
 ## Generate
 
+### Local web workbench
+
+Start the service with `flowpilot service start`, then open **http://127.0.0.1:47820/ui**.
+
+The Chinese-language page lists the image models available to your Flow account, lets you choose a model, aspect
+ratio and output count, and shows task progress, image previews and downloads. Advanced options include the Flow
+project, download quality and a credit cap (zero by default). It also downloads existing media by id without
+generating it again. Signing in still uses `flowpilot login`.
+
+The page establishes a same-origin local session automatically. API tokens remain in page memory, never URLs or
+browser storage. The other API routes still require a Bearer token. No images are generated until you press the
+generation button.
+
 ### Image generation
 
 ```bash

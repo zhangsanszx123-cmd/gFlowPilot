@@ -21,6 +21,7 @@ import {
   parseModelItem,
   readModelMenu,
   readSettingsTrigger,
+  selectModelMenuItem,
   type TriggerSettings,
 } from "./settings-read.js";
 
@@ -61,7 +62,7 @@ export async function ensureClassicComposer(page: Page): Promise<void> {
 }
 
 export const sameModel = (a: string, b: string) =>
-  a.trim().toLowerCase() === b.trim().toLowerCase();
+  parseModelItem(a).name.toLowerCase() === parseModelItem(b).name.toLowerCase();
 
 /** Lists the requested settings that the page does not show; empty when all match. */
 export function diffSettings(wanted: WantedSettings, actual: TriggerSettings): string[] {
@@ -188,9 +189,7 @@ async function chooseModel(
     await dismissOverlays(page);
     throw optionNotAvailable("model", wanted, names);
   }
-  await selectors.modelMenuItems.locate(page).nth(index).click({ force: true, timeout: 3000 });
-  await page.waitForTimeout(500);
-  await openSettings(page);
+  await selectModelMenuItem(page, names[index]!);
   return replaced ? { replaced } : {};
 }
 

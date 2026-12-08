@@ -56,6 +56,19 @@ All responses are JSON. Error responses use this format:
 
 ## Endpoints
 
+### Local workbench: GET /ui
+
+`GET /` redirects to `/ui`. The page and its `/ui/style.css` and `/ui/app.js` assets are public only on the
+loopback service. They contain no API token and use a restrictive Content Security Policy with framing disabled.
+
+`POST /ui/session` bootstraps the page by returning the existing API token. It requires an exact matching local
+`Origin` header; a supplied `Sec-Fetch-Site` must be `same-origin`. Missing/mismatched origins are rejected with
+HTTP 403. No CORS access is enabled. Responses are `no-store`; the page retains the token only in memory. All
+existing data, file and mutation routes continue to require Bearer authentication.
+
+The page uses `GET /models` (image models only), `POST /jobs`, `GET /jobs`, authenticated result files,
+`POST /doctor` and `POST /media/download`. Model refresh follows the model cache described below.
+
 ### GET /health
 
 Health check. No authentication required.

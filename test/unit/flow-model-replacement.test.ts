@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { pickReplacement } from "../../src/flow/settings-apply.js";
+import { diffSettings, pickReplacement, sameModel } from "../../src/flow/settings-apply.js";
+
+describe("retirement badge compatibility", () => {
+  it("accepts old requests that include a retirement badge", () => {
+    expect(sameModel("Omni 1.1 Flash Leaving Dec 8", "Omni 1.1 Flash")).toBe(true);
+    expect(sameModel("Omni 1.1 Flash Leaving Dec 8", "Omni 1.2 Flash")).toBe(false);
+    expect(
+      diffSettings(
+        { mode: "video", model: "Omni 1.1 Flash Leaving Dec 8", outputs: 1 },
+        { mode: "video", model: "Omni 1.1 Flash", outputs: 1 },
+      ),
+    ).toEqual([]);
+  });
+});
 
 const IMAGE_MODELS = ["Nano Banana", "Nano Banana 2.1", "Nano Banana Pro", "Imagen"];
 const VIDEO_MODELS = ["Veo", "Veo 3.1", "Veo 3.1 Fast"];

@@ -57,6 +57,8 @@ export function parseModelItem(text: string): MenuModel {
     .replace(/volume_up|volume_off|arrow_drop_down/g, "")
     .replace(/^[^\p{L}\p{N}]+/u, "")
     .replace(/\s+/g, " ")
+    // Retirement badges are menu metadata, absent from the selected-model button.
+    .replace(/\s+Leaving\s+[A-Za-z]+\.?\s+\d{1,2}(?:,?\s+\d{4})?\s*$/i, "")
     .trim();
   return { name, audio };
 }
@@ -120,6 +122,36 @@ export async function openModelMenu(page: Page): Promise<void> {
 export async function readModelMenu(page: Page): Promise<MenuModel[]> {
   const texts = await selectors.modelMenuItems.locate(page).allTextContents();
   return texts.map(parseModelItem).filter((m) => m.name);
+}
+
+/** Flow can dismiss its menu on a mouse click without applying the model. Use keyboard selection and verify. */
+export async function selectModelMenuItem(page: Page, name: string): Promise<void> {
+  await openSettings(page);
+  await openModelMenu(page);
+  const items = await readModelMenu(page);
+  const matches = (value: string) =>
+    parseModelItem(value).name.toLowerCase() === parseModelItem(name).name.toLowerCase();
+  const index = items.findIndex((item) => matches(item.name));
+  let actual = "none";
+  if (index >= 0) {
+    await selectors.modelMenuItems.locate(page).nth(index).focus();
+    await page.keyboard.press("Enter");
+    await openSettings(page);
+    const deadline = Date.now() + 5000;
+    do {
+      const text = await selectors.modelDropdown
+        .locate(page)
+        .first()
+        .textContent({ timeout: 500 })
+        .catch(() => "");
+      actual = parseModelItem(text ?? "").name;
+      if (matches(actual)) return;
+      await page.waitForTimeout(100);
+    } while (Date.now() < deadline);
+  }
+  throw new FlowPilotError("settings_not_applied", "flow.gen.settingsNotApplied", {
+    details: `model should be ${name} but is ${actual || "none"}`,
+  });
 }
 
 /** Opens the new image ratio menu; older image/video UIs use inline chips. */

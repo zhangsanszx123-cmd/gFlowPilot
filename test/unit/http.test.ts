@@ -108,11 +108,60 @@ async function createDone(): Promise<Job> {
   throw new Error("job did not finish");
 }
 
+describe("local UI", () => {
+  it("redirects the root to the UI and serves assets without exposing the token", async () => {
+    const root = await fetch(service.url, { redirect: "manual" });
+    expect(root.status).toBe(302);
+    expect(root.headers.get("location")).toBe("/ui");
+    for (const route of ["/ui", "/ui/style.css", "/ui/app.js"]) {
+      const res = await call("GET", route, undefined, null);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(await res.text()).not.toContain(token);
+    }
+    expect((await call("GET", "/ui/missing", undefined, null)).status).toBe(404);
+  });
+
+  it("bootstraps only from the exact local origin and keeps API/file routes protected", async () => {
+    const session = (origin?: string, site?: string) =>
+      fetch(service.url + "/ui/session", {
+        method: "POST",
+        headers: { ...(origin ? { origin } : {}), ...(site ? { "sec-fetch-site": site } : {}) },
+      });
+    expect((await session()).status).toBe(403);
+    expect((await session("https://example.com")).status).toBe(403);
+    expect((await session(service.url, "cross-site")).status).toBe(403);
+    const res = await session(service.url, "same-origin");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    expect(await res.json()).toEqual({ token });
+    expect((await call("GET", "/jobs", undefined, null)).status).toBe(401);
+    expect((await call("GET", "/jobs/example/files/0", undefined, null)).status).toBe(401);
+    expect((await raw("GET", "/ui", "example.com", null)).status).toBe(403);
+  });
+});
+
+describe("UTF-8 responses", () => {
+  it("declares UTF-8 and preserves Chinese prompts", async () => {
+    const prompt = "????????????";
+    const res = await call("POST", "/jobs", { ...imageJob, prompt });
+    expect(res.status).toBe(201);
+    expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    const bytes = await res.arrayBuffer();
+    const decoded = JSON.parse(new TextDecoder("utf-8").decode(bytes));
+    expect(decoded.request.prompt).toBe(prompt);
+    const saved = await call("GET", `/jobs/${decoded.id}`);
+    expect((await saved.json()).request.prompt).toBe(prompt);
+  });
+});
+
 describe("auth", () => {
   it("serves health without a token", async () => {
     const res = await call("GET", "/health", undefined, null);
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("application/json");
+    expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
     expect(await res.json()).toMatchObject({ ok: true, version: expect.any(String) });
   });
 
