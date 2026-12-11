@@ -1,3 +1,4 @@
+import { AccountStore, ProfileName } from "../core/accounts.js";
 import type { Page } from "playwright-core";
 import { BrowserSession } from "../browser/session.js";
 import { loadConfig } from "../core/config.js";
@@ -51,16 +52,60 @@ export class RealFlowDriver implements FlowDriver {
   private models: { at: number; list: ModelInfo[] } | undefined;
   private lastBalance: FlowBalance | undefined;
   /** A job or the media list is using the page. */
-  private running = false;
+  private running = 0;
   private turn: Promise<unknown> = Promise.resolve();
   /** Sign-in state found by the last full doctor check. */
   private signedIn = false;
 
   constructor(
-    private readonly session: BrowserSession = new BrowserSession({
+    private session: BrowserSession = new BrowserSession({
+      profile: new AccountStore().active(),
       headed: loadConfig().showBrowser,
     }),
+    private readonly accountsStore = new AccountStore(),
+    private readonly sessionFactory = (profile: string) => new BrowserSession({ profile, headed: loadConfig().showBrowser }),
   ) {}
+
+  importCookies(cookies: import("../core/cookies.js").ImportedCookie[]): Promise<void> {
+    if (this.running) throw this.busy();
+    return this.onPage(async () => {
+      this.models = undefined;
+      this.lastBalance = undefined;
+      this.signedIn = false;
+      await this.session.importCookies(cookies);
+    });
+  }
+
+  currentProfile(): string { return this.accountsStore.active(); }
+  accounts() { return this.accountsStore.list(); }
+
+  switchAccount(name: string): Promise<void> {
+    ProfileName.parse(name);
+    if (this.running) throw this.busy();
+    return this.onPage(async () => {
+      if (name === this.currentProfile()) return;
+      await this.session.closeBrowser();
+      this.accountsStore.select(name);
+      this.session = this.sessionFactory(name);
+      this.models = undefined;
+      this.lastBalance = undefined;
+      this.signedIn = false;
+    });
+  }
+
+  loginAccount(name: string): Promise<void> {
+    ProfileName.parse(name);
+    if (this.running) throw this.busy();
+    return this.onPage(async () => {
+      await this.session.closeBrowser();
+      const target = this.sessionFactory(name);
+      await target.closeBrowser();
+      await target.openLogin();
+      this.models = undefined;
+      this.lastBalance = undefined;
+      this.signedIn = false;
+    });
+  }
 
   /** Runs `fn` alone on the page: a job that arrives meanwhile waits for it, and the other way round. */
   private onPage<T>(fn: () => Promise<T>): Promise<T> {
@@ -71,9 +116,9 @@ export class RealFlowDriver implements FlowDriver {
 
   /** Runs a job, or the media list, on the page: it counts as running from the moment it is asked for. */
   private asJob<T>(fn: () => Promise<T>): Promise<T> {
-    this.running = true;
+    this.running += 1;
     return this.onPage(fn).finally(() => {
-      this.running = false;
+      this.running -= 1;
     });
   }
 
@@ -194,6 +239,9 @@ export class RealFlowDriver implements FlowDriver {
     onSpend?: (credits: number) => void,
   ): Promise<FlowJobResult> {
     return this.asJob(() => {
+      if ((job.profile ?? "default") !== this.currentProfile()) {
+        throw new FlowPilotError("account_mismatch", "cli.error.server", { message: "Task belongs to another account. Switch to its profile before recovery." });
+      }
       const { request } = job;
       if (request.type === "download") return this.downloadMedia(request, onProgress);
       return this.runJob(job, request, onProgress, onSpend);
@@ -354,6 +402,12 @@ export class RealFlowDriver implements FlowDriver {
       return;
     }
     await openHome(page);
+    if (PROJECT_PATH_RE.test(new URL(page.url()).pathname)) return;
+    if (!(await isSignedIn(page))) {
+      throw new FlowPilotError("login_required", "cli.error.server", {
+        message: "尚未登录 Flow。请在 FlowPilot 专用 Chrome 中完成 Google 登录，确认进入项目页后关闭窗口，再检查登录并刷新模型。",
+      });
+    }
     const first = (await listProjects(page))[0];
     if (first) await openProject(page, first.id);
     else await createProject(page);

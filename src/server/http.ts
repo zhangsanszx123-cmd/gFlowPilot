@@ -1,7 +1,11 @@
+import { ProfileName } from "../core/accounts.js";
+import { CookieImportRequest, parseCookies } from "../core/cookies.js";
+import { adminHtml, adminScript } from "./admin.js";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { ZodError } from "zod";
 import { t } from "../i18n/index.js";
 import type { FlowDriver } from "../flow/driver.js";
@@ -14,6 +18,7 @@ import type { JobQueue } from "../core/queue.js";
 import { JobRequest, MediaDownloadRequest, type UpdateInfo } from "../core/schemas.js";
 import { isAuthorized } from "./auth.js";
 import { uiCss, uiHtml, uiScript } from "./ui.js";
+import { agentGuide, createOpenApi, docsHtml, docsScript } from "./openapi.js";
 
 export interface HttpDeps {
   driver: FlowDriver;
@@ -33,6 +38,9 @@ export interface HttpDeps {
 }
 
 const MAX_BODY = 1024 * 1024;
+const swaggerDir = path.dirname(
+  createRequire(import.meta.url).resolve("swagger-ui-dist/package.json"),
+);
 
 const CONTENT_TYPES: Record<string, string> = {
   ".mp4": "video/mp4",
@@ -94,6 +102,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   job_running: 409,
   bad_request: 400,
   unauthorized: 401,
+  login_required: 409,
 };
 
 function toHttpError(err: unknown, logger: Logger): HttpError {
@@ -111,6 +120,7 @@ function toHttpError(err: unknown, logger: Logger): HttpError {
 
 export function createHttpServer(deps: HttpDeps): http.Server {
   const { driver, queue, store } = deps;
+  let changingAccount = false;
 
   const requireJob = (id: string) => {
     const job = store.get(id);
@@ -154,19 +164,50 @@ export function createHttpServer(deps: HttpDeps): http.Server {
 
     if (is("GET", 1, "health")) return send(res, 200, { ok: true, version: deps.version });
     deps.onActivity();
+    if (is("GET", 1, "openapi.json"))
+      return send(res, 200, createOpenApi(deps.version, `http://${req.headers.host}`));
+    if (is("GET", 1, "llms.txt")) {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end(agentGuide);
+      return;
+    }
+    if (method === "GET" && a === "docs") {
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+      );
+      if (parts.length === 1 || (parts.length === 2 && b === "init.js")) {
+        res.writeHead(200, {
+          "content-type":
+            parts.length === 1 ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8",
+        });
+        res.end(parts.length === 1 ? docsHtml : docsScript);
+        return;
+      }
+      const assets: Record<string, string> = {
+        "swagger-ui.css": "text/css; charset=utf-8",
+        "swagger-ui-bundle.js": "text/javascript; charset=utf-8",
+      };
+      if (parts.length !== 2 || !assets[b!]) throw notFound();
+      res.writeHead(200, { "content-type": assets[b!] });
+      fs.createReadStream(path.join(swaggerDir, b!))
+        .on("error", () => res.destroy())
+        .pipe(res);
+      return;
+    }
     if (method === "GET" && parts.length === 0) {
       res.writeHead(302, { location: "/ui" });
       res.end();
       return;
     }
-    if (method === "GET" && a === "ui") {
+    if (method === "GET" && (a === "ui" || a === "admin")) {
       const asset =
         parts.length === 1
-          ? { type: "text/html; charset=utf-8", body: uiHtml }
+          ? { type: "text/html; charset=utf-8", body: a === "admin" ? adminHtml : uiHtml }
           : parts.length === 2 && b === "style.css"
             ? { type: "text/css; charset=utf-8", body: uiCss }
             : parts.length === 2 && b === "app.js"
-              ? { type: "text/javascript; charset=utf-8", body: uiScript }
+              ? { type: "text/javascript; charset=utf-8", body: a === "admin" ? adminScript : uiScript }
               : undefined;
       if (!asset) throw notFound();
       res.setHeader(
@@ -190,6 +231,51 @@ export function createHttpServer(deps: HttpDeps): http.Server {
       throw new HttpError(401, "unauthorized", t("server.http.unauthorized"));
     }
 
+    if (is("POST", 2, "auth") && b === "cookies") {
+      const request = CookieImportRequest.safeParse(await readJson(req));
+      if (!request.success) throw badRequest("请填写 Cookie，最大 800000 字符。");
+      const cookies = parseCookies(request.data.cookies);
+      if (!driver.importCookies) throw new HttpError(501, "unsupported", "Cookie import unavailable");
+      if (changingAccount || store.list().some(job => ["queued", "running", "downloading"].includes(job.status))) {
+        throw new HttpError(409, "job_running", "请等待运行中和排队任务完成后导入 Cookie。");
+      }
+      changingAccount = true;
+      try {
+        await queue.exclusive(async () => {
+          if (store.list().some(job => ["queued", "running", "downloading"].includes(job.status))) {
+            throw new HttpError(409, "job_running", "请等待活动任务完成。");
+          }
+          await driver.importCookies!(cookies);
+        });
+        return send(res, 200, { ok: true, imported: cookies.length });
+      } finally { changingAccount = false; }
+    }
+    if (is("GET", 1, "accounts")) {
+      if (!driver.accounts) throw new HttpError(501, "unsupported", "Accounts unavailable");
+      return send(res, 200, driver.accounts());
+    }
+    if (is("POST", 2, "accounts") && (b === "switch" || b === "login")) {
+      const body = (await readJson(req)) as { profile?: unknown } | null;
+      const name = ProfileName.parse(body?.profile);
+      const action = b === "switch" ? driver.switchAccount : driver.loginAccount;
+      if (!action) throw new HttpError(501, "unsupported", "Accounts unavailable");
+      // Check again inside the queue lock: submissions may arrive while reading the body.
+      if (store.list().some(job => ["queued", "running", "downloading"].includes(job.status))) {
+        throw new HttpError(409, "job_running", "Wait for all active and queued tasks before changing accounts.");
+      }
+      if (changingAccount) throw new HttpError(409, "job_running", "Account change in progress.");
+      changingAccount = true;
+      try {
+        const { value } = await queue.exclusive(async () => {
+          if (store.list().some(job => ["queued", "running", "downloading"].includes(job.status))) {
+            throw new HttpError(409, "job_running", "Wait for all active and queued tasks before changing accounts.");
+          }
+          await action.call(driver, name);
+          return driver.accounts!();
+        });
+        return send(res, 200, value);
+      } finally { changingAccount = false; }
+    }
     if (is("POST", 1, "doctor")) {
       const [status, update] = await Promise.all([
         driver.doctor(),
@@ -201,6 +287,7 @@ export function createHttpServer(deps: HttpDeps): http.Server {
     if (is("GET", 1, "models")) return send(res, 200, await driver.listModels());
     if (is("POST", 1, "jobs")) {
       const raw = (await readJson(req)) as { outputs?: number };
+      if (changingAccount) throw new HttpError(409, "job_running", "Account change in progress.");
       const body = JobRequest.parse(raw);
       if (body.project !== undefined && body.newProject !== undefined) {
         throw badRequest(t("server.http.projectAndNewProject"));
@@ -241,6 +328,7 @@ export function createHttpServer(deps: HttpDeps): http.Server {
     }
     if (is("POST", 2, "media") && b === "download") {
       const body = MediaDownloadRequest.omit({ type: true }).parse(await readJson(req));
+      if (changingAccount) throw new HttpError(409, "job_running", "Account change in progress.");
       const outDir = body.outDir ?? loadConfig(deps.configDir).outputDir;
       return send(res, 201, queue.enqueue({ ...body, type: "download", outDir }));
     }

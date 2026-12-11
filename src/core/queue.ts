@@ -31,7 +31,7 @@ export class JobQueue extends EventEmitter {
   }
 
   enqueue(request: QueueRequest): Job {
-    const job = this.store.create(request);
+    const job = this.store.create(request, this.driver.currentProfile?.());
     this.emit("job", job);
     this.schedule();
     return job;

@@ -1,4 +1,5 @@
 import os from "node:os";
+import { z } from "zod";
 import path from "node:path";
 
 export interface PathOptions {
@@ -41,5 +42,6 @@ export function defaultOutputDir(opts: PathOptions = {}): string {
 }
 
 export function profileDir(name = "default", opts: PathOptions = {}): string {
+  z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/).parse(name);
   return resolve(opts).p.join(dataDir(opts), "profiles", name);
 }

@@ -11,6 +11,8 @@ import { setLocale } from "../../src/i18n/index.js";
 
 /** Like the fake driver, but writes a real file for each result. */
 class FileDriver extends FakeDriver {
+  importedCookies: unknown;
+  async importCookies(cookies: unknown) { this.importedCookies = cookies; }
   doctorError: Error | undefined;
 
   override doctor(): Promise<SessionStatus> {
@@ -31,6 +33,18 @@ let driver: FileDriver;
 let token: string;
 const imageJob = { type: "image", prompt: "a cat" };
 const videoJob = { type: "video", prompt: "a cat walking" };
+
+it("imports cookies only with authorization, rejects invalid imports and does not return credentials", async () => {
+  expect((await call("POST", "/auth/cookies", { cookies: "SID=private-example" }, null)).status).toBe(401);
+  expect((await call("POST", "/auth/cookies", { cookies: "invalid-private-example" })).status).toBe(400);
+  const response = await call("POST", "/auth/cookies", { cookies: "SID=private-example" });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true, imported: 1 });
+  expect(driver.importedCookies).toEqual([expect.objectContaining({ name: "SID", value: "private-example" })]);
+  const admin = await call("GET", "/admin", undefined, null);
+  expect(admin.status).toBe(200);
+  expect(admin.headers.get("content-security-policy")).toContain("script-src 'self'");
+});
 
 beforeEach(async () => {
   setLocale("en");
@@ -109,6 +123,29 @@ async function createDone(): Promise<Job> {
 }
 
 describe("local UI", () => {
+  it("serves read-only docs and the machine contract without API authentication", async () => {
+    for (const route of [
+      "/docs",
+      "/docs/init.js",
+      "/docs/swagger-ui.css",
+      "/docs/swagger-ui-bundle.js",
+      "/llms.txt",
+      "/openapi.json",
+    ]) {
+      const res = await call("GET", route, undefined, null);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.text()).not.toContain(token);
+    }
+    const doc = await (await call("GET", "/openapi.json", undefined, null)).json();
+    expect(doc.servers[0].url).toBe(service.url);
+    expect(doc.paths["/media/download"].post.operationId).toBe("downloadMedia");
+    const init = await (await call("GET", "/docs/init.js", undefined, null)).text();
+    expect(init).toContain("supportedSubmitMethods:[]");
+    expect((await raw("GET", "/openapi.json", "example.com", null)).status).toBe(403);
+    expect((await call("GET", "/docs/package.json", undefined, null)).status).toBe(404);
+    expect((await call("GET", "/models", undefined, null)).status).toBe(401);
+  });
   it("redirects the root to the UI and serves assets without exposing the token", async () => {
     const root = await fetch(service.url, { redirect: "manual" });
     expect(root.status).toBe(302);
@@ -384,5 +421,47 @@ describe("shutdown", () => {
       await new Promise((r) => setTimeout(r, 20));
     }
     expect(readServiceInfo(dataDir)).toBeUndefined();
+  });
+});
+
+
+describe("account routes", () => {
+  it("requires authentication and validates profile names", async () => {
+    expect((await call("GET", "/accounts", undefined, null)).status).toBe(401);
+    expect((await call("POST", "/accounts/switch", { profile: "../escape" })).status).toBe(400);
+  });
+  it("serializes switching and rejects submissions during an account change", async () => {
+    let current = "default";
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    Object.assign(driver, {
+      accounts: () => ({ active: current, profiles: ["default", "work"] }),
+      currentProfile: () => current,
+      switchAccount: async (name: string) => { entered(); await gate; current = name; },
+    });
+    const switching = call("POST", "/accounts/switch", { profile: "work" });
+    await started;
+    try {
+      expect((await call("POST", "/jobs", imageJob)).status).toBe(409);
+      expect((await call("POST", "/accounts/switch", { profile: "default" })).status).toBe(409);
+    } finally { release(); }
+    expect((await switching).status).toBe(200);
+    const job = await (await call("POST", "/jobs", imageJob)).json();
+    expect(job.profile).toBe("work");
+    expect((await (await call("GET", "/accounts")).json()).active).toBe("work");
+  });
+  it("refuses account changes with a queued task", async () => {
+    Object.assign(driver, { accounts: () => ({ active: "default", profiles: ["default"] }), switchAccount: async () => { throw new Error("must not switch"); } });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    driver.run = async () => { await gate; return { results: [], credits: 0 }; };
+    await call("POST", "/jobs", imageJob);
+    try {
+      await call("POST", "/jobs", imageJob);
+      expect((await call("POST", "/accounts/switch", { profile: "work" })).status).toBe(409);
+      expect((await call("POST", "/auth/cookies", { cookies: "SID=example" })).status).toBe(409);
+    } finally { release(); }
   });
 });

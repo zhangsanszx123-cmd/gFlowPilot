@@ -1,5 +1,7 @@
 # FlowPilot Local HTTP API
 
+`POST /auth/cookies` requires Bearer authentication and an empty task queue. Send `{ "cookies": "example_cookie=example_value" }`, or pass an exported JSON array as the `cookies` string. The response is `{ "ok": true, "imported": 1 }`. The endpoint replaces cookies on imported Google domains, refreshes Flow and clears model/login caches. Check actual login with `POST /doctor`. Invalid or expired cookies return 400, active tasks or concurrent account changes return 409. Credentials are never returned. The local `/admin` form automatically checks login after import. Header text imports session cookies on `.google.com`; JSON preserves domains, paths and expiration dates. Session-cookie retention follows Chrome behavior.
+
 The local HTTP API allows programmatic access to FlowPilot's job submission and management features.
 
 ## Base URL
@@ -55,6 +57,16 @@ All responses are JSON. Error responses use this format:
 - **500**: Server error (any other error code, e.g. chrome_not_found, internal)
 
 ## Endpoints
+
+### Public local documentation
+
+- `GET /docs`: offline Swagger UI, read-only (no Try it out/Execute actions).
+- `GET /openapi.json`: validated OpenAPI 3.1 document. Server URL uses the actual local Host/port, and schemas are derived from the application's Zod contracts. The internal `modelFromConfig` request field is excluded.
+- `GET /llms.txt`: AI client workflow, authentication, spending, polling and download recovery instructions.
+
+These documentation routes require no API token, contain no runtime credentials or project data, and retain the
+loopback Host checks and no-store policy. Existing data/mutation/file routes still require Bearer authentication.
+Swagger assets are bundled locally via `swagger-ui-dist`; no CDN or external validator is used.
 
 ### Local workbench: GET /ui
 
@@ -707,3 +719,22 @@ Jobs progress through the following statuses:
 - `interrupted`: Job was interrupted (e.g., server shutdown).
 
 Jobs run one at a time. Only one job can be in `running` or `downloading` status at any moment.
+
+
+## 本地多账号
+
+每个账号使用独立 Chrome profile，账号名为 1–64 位字母、数字、下划线或短横线，以字母或数字开头。
+
+```powershell
+flowpilot login --profile work
+# 完成 Google 登录后关闭该 Chrome 窗口
+flowpilot accounts use work
+flowpilot doctor
+flowpilot accounts list
+```
+
+网页 `/ui` 也可打开账号登录窗口、选择和切换账号。登录操作不会自动切换当前账号；登录结束后须显式切换。
+当前选择保存在用户配置目录 `account.json`，服务重启后复用。切换会关闭上一账号的 Chrome 并清空模型、余额和登录状态缓存。
+`GET /accounts` 返回 `{ active, profiles }`；`POST /accounts/switch` 和 `POST /accounts/login` 接收 `{ "profile": "work" }`，全部要求 Bearer token。
+有运行中、下载中或排队任务时返回 409；切换期间拒绝新任务。任务记录的 `profile` 表示提交时账号，旧任务归属 default。恢复媒体下载前先切回原账号。
+本功能为单用户、本地账号切换，保留全局积分上限和单浏览器串行队列；不会自动切号重试或绕过额度。历史任务及下载在本机工作台共用，不提供多租户权限隔离。

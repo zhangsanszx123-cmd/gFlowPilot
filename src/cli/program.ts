@@ -9,7 +9,7 @@ import { registerJobs } from "./commands/jobs.js";
 import { registerLogin } from "./commands/login.js";
 import { registerService } from "./commands/service.js";
 import { startMcpServer } from "../server/mcp.js";
-import { newClient, show, type Ctx, type JsonOpt } from "./context.js";
+import { connect, newClient, show, type Ctx, type JsonOpt } from "./context.js";
 import { stopEverything } from "./service-control.js";
 
 const { version } = createRequire(import.meta.url)("../../package.json") as { version: string };
@@ -28,6 +28,17 @@ export function buildProgram(ctx: Ctx = { pollMs: 2000 }): Command {
   registerConfig(program);
   registerService(program, ctx);
   registerLogin(program, ctx);
+  const accounts = program.command("accounts").description("List and switch local Flow account profiles");
+  accounts.command("list").option("--json").action(async (opts: JsonOpt, cmd: Command) => {
+    const client = await connect(cmd);
+    const result = await client.accounts();
+    show(opts, result, () => result.profiles.map(name => (name === result.active ? "* " : "  ") + name).join("\n"));
+  });
+  accounts.command("use <profile>").option("--json").action(async (profile: string, opts: JsonOpt, cmd: Command) => {
+    const client = await connect(cmd);
+    const result = await client.switchAccount(profile);
+    show(opts, result, () => `Active account: ${profile}`);
+  });
   program
     .command("stop")
     .description(t("cli.stop.description"))

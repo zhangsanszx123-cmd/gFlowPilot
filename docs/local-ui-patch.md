@@ -1,5 +1,22 @@
 # Local Flow UI compatibility patch
 
+## OpenAPI and AI documentation
+
+- Added read-only `/docs` (local Swagger UI), `/openapi.json` (OpenAPI 3.1) and `/llms.txt` (AI workflow). Workbench header links to the API documentation.
+- OpenAPI includes generation examples for images/videos, Bearer auth, async states, result-file bytes, recovery downloads, projects, credits and administrative operations. Request/response schemas derive from Zod; no live credentials, prompts or local output path defaults are embedded.
+- Documentation assets are served through a whitelist from `swagger-ui-dist`, with CSP and existing Host/no-store checks. No CDN, execution controls or token bootstrap on the docs page. No existing API authentication was relaxed.
+- Added OpenAPI validation via dev-only `@apidevtools/swagger-parser`, HTTP docs/auth checks, and a browser rendering test that asserts no Execute controls.
+- Verified spec validation/HTTP tests 30/30 and browser tests 6/6; build, typecheck and ESLint passed. Live Swagger page rendered 17 operations across 15 paths with no script errors or Execute buttons; ignored screenshot inspected at temp/api-docs.png. No generation submitted. Existing video/UI changes remain in the working tree; no commit or push performed.
+
+## Video workbench
+
+- `/ui` now switches between images and videos. The model list is filtered by generation type; ratios, resolutions, durations and cost estimates follow the selected model's metadata. Unknown settings use the Flow default and are omitted from the request.
+- Video defaults to a 20-credit cap, images to zero. Switching mode resets credit consent. Video submission requires an explicit checkbox; no credit-limit override is sent. Existing job polling, preview, authenticated file downloads and ambiguous-submission lockout are shared.
+- Fixed video duration/resolution values already matching the request are accepted without looking for chips that do not exist. Unsupported changed settings still fail before generation.
+- Verified build, typecheck, ESLint and targeted HTTP/browser tests 33/33 (5 opt-in browser tests). Fake video submission checks mode/model/settings, consent, cost estimate, video element and MP4 download link; it does not validate a real video codec or provider generation.
+- No real video generation was submitted. Changes are local, uncommitted and unpushed.
+- Live settings-only check passed for Veo 3.1 Lite, 720p/8s/16:9/x1 (quote 10 credits), then restored image mode. Real web UI loaded 5 video models, defaulted to Lite, required credit consent, and had no JavaScript errors or 390px horizontal overflow. Desktop screenshot inspected in ignored `temp/ui-video.png`.
+
 ## Changes
 
 - Model dropdown excludes the new image aspect-ratio trigger and hidden controls.

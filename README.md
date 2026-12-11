@@ -4,6 +4,8 @@
 
 # FlowPilot
 
+本地登录管理页为 `http://127.0.0.1:47820/admin`。粘贴 Google Cookie JSON 数组、包含 `cookies` 数组的 JSON，或 `name=value; name2=value2` 请求头文本，点击“保存 Cookie 并刷新”。服务将替换当前 Chrome 配置中相应域的 Cookie，并检查登录。JSON 支持 `expirationDate`、`session` 和 `sameSite` 等浏览器导出字段。只有 google.com 及其子域、labs.google 可导入，已过期条目会被拒绝。请求头文本按 `.google.com`、`/`、Secure 的会话 Cookie 导入。需要保留域名和有效期时请使用 JSON。Chrome 会保留带有效期的 Cookie，会话 Cookie 的生命周期遵循浏览器行为。
+
 FlowPilot is a local service that drives Google Flow (AI image and video generation) through your own logged-in Chrome, using your own Flow subscription credits. It is usable from a CLI (`flowpilot`), a local HTTP API (127.0.0.1 only, protected by a token) and an MCP server for AI assistants (Claude Code, Codex, Cursor and others).
 
 **Status:** beta
@@ -63,13 +65,28 @@ This checks that Chrome is running, the API connection works, and you're signed 
 
 ## Generate
 
+### API documentation for people and AI agents
+
+After `flowpilot service start`, open **http://127.0.0.1:47820/docs** for the locally hosted Swagger UI.
+The page is read-only: it never submits generation or administrative requests.
+
+- **OpenAPI 3.1:** http://127.0.0.1:47820/openapi.json — machine-readable endpoints, schemas, examples and Bearer authentication.
+- **AI usage guide:** http://127.0.0.1:47820/llms.txt — login, token-file locations, async task workflow, credit authorization, recovery and retry rules.
+
+Give an AI client both URLs and ask it to read them before making requests. These addresses work only on the machine
+running FlowPilot; an external cloud agent cannot reach your localhost directly. Models and credit quotes in examples
+are illustrative; use `GET /models` for available models and a user-approved credit cap before any generation.
+
 ### Local web workbench
 
 Start the service with `flowpilot service start`, then open **http://127.0.0.1:47820/ui**.
 
-The Chinese-language page lists the image models available to your Flow account, lets you choose a model, aspect
-ratio and output count, and shows task progress, image previews and downloads. Advanced options include the Flow
-project, download quality and a credit cap (zero by default). It also downloads existing media by id without
+The Chinese-language page switches between image and video generation and lists the corresponding models available
+to your Flow account. Choose a model, aspect ratio and output count; video models also show their advertised
+resolutions and durations. The page shows task progress, image/video previews and downloads. Advanced options include the Flow
+project, download quality and a credit cap (zero for images, 20 for videos by default). Video submission requires
+explicit credit-consumption consent. The actual Flow quote is checked against the cap before generation.
+It also downloads existing media by id without
 generating it again. Signing in still uses `flowpilot login`.
 
 The page establishes a same-origin local session automatically. API tokens remain in page memory, never URLs or
@@ -379,3 +396,22 @@ The code and documentation are released under the MIT License, see `LICENSE`.
 FlowPilot started from and was inspired by [gflow-cli](https://github.com/swissmarley/gflow-cli) by swissmarley (MIT License), which showed how to drive Google Flow through a real, signed-in Chrome session. Parts of the browser session and Flow automation code are derived from it; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 <p align="center"><img src="https://raw.githubusercontent.com/Rocco3D/FlowPilot/main/assets/brand/rocco-logo.png" alt="Rocco logo" height="40" align="absmiddle">&nbsp;<b>Rocco™</b></p>
+
+
+## 本地多账号
+
+每个账号使用独立 Chrome profile，账号名为 1–64 位字母、数字、下划线或短横线，以字母或数字开头。
+
+```powershell
+flowpilot login --profile work
+# 完成 Google 登录后关闭该 Chrome 窗口
+flowpilot accounts use work
+flowpilot doctor
+flowpilot accounts list
+```
+
+网页 `/ui` 也可打开账号登录窗口、选择和切换账号。登录操作不会自动切换当前账号；登录结束后须显式切换。
+当前选择保存在用户配置目录 `account.json`，服务重启后复用。切换会关闭上一账号的 Chrome 并清空模型、余额和登录状态缓存。
+`GET /accounts` 返回 `{ active, profiles }`；`POST /accounts/switch` 和 `POST /accounts/login` 接收 `{ "profile": "work" }`，全部要求 Bearer token。
+有运行中、下载中或排队任务时返回 409；切换期间拒绝新任务。任务记录的 `profile` 表示提交时账号，旧任务归属 default。恢复媒体下载前先切回原账号。
+本功能为单用户、本地账号切换，保留全局积分上限和单浏览器串行队列；不会自动切号重试或绕过额度。历史任务及下载在本机工作台共用，不提供多租户权限隔离。

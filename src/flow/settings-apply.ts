@@ -268,11 +268,13 @@ export async function applySettings(
     };
     await pick(page, "ratio", request.ratio, ratioChip(page, request.ratio), offered);
   }
-  if (request.resolution) {
+  // Fixed settings may be displayed only in the summary, with no selectable chip.
+  const current = await readSettingsTrigger(page);
+  if (request.resolution && current.resolution !== request.resolution) {
     const all = resolutionChips(page);
     await pick(page, "resolution", request.resolution, exact(all, request.resolution), all);
   }
-  if (request.duration) {
+  if (request.duration && current.durationSec !== request.duration) {
     const all = durationChips(page);
     const wanted = `${request.duration}s`;
     await pick(page, "duration", wanted, exact(all, wanted), all);

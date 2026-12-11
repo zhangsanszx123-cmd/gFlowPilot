@@ -23,6 +23,11 @@ export interface FlowJobResult {
 
 /** Everything the rest of the app needs from the Google Flow automation. */
 export interface FlowDriver {
+  importCookies?(cookies: import("../core/cookies.js").ImportedCookie[]): Promise<void>;
+  currentProfile?(): string;
+  accounts?(): import("../core/accounts.js").Accounts;
+  switchAccount?(name: string): Promise<void>;
+  loginAccount?(name: string): Promise<void>;
   /** Reports whether Chrome is running, reachable and signed in to Flow. */
   doctor(): Promise<SessionStatus>;
   /** Checks that the Flow UI still matches what the driver expects. */

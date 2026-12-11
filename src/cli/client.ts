@@ -114,6 +114,8 @@ export class Client {
     return (await (await this.request(method, route, body, timeoutMs)).json()) as T;
   }
 
+  accounts = () => this.json<import("../core/accounts.js").Accounts>("GET", "/accounts");
+  switchAccount = (profile: string) => this.json("POST", "/accounts/switch", { profile }, this.longTimeoutMs);
   health = () => this.json<{ ok: boolean; version: string }>("GET", "/health");
   doctor = () => this.json<SessionStatus>("POST", "/doctor", undefined, this.longTimeoutMs);
   selftest = () => this.json<SelftestReport>("POST", "/selftest", undefined, this.longTimeoutMs);

@@ -11,6 +11,13 @@ import { selectModelMenuItem } from "../../src/flow/settings-read.js";
 
 class UiDriver extends FakeDriver {
   submitted: Job[] = [];
+  profile = "default";
+  currentProfile() { return this.profile; }
+  accounts() { return { active: this.profile, profiles: ["default", "work"] }; }
+  async switchAccount(name: string) { this.profile = name; }
+  async loginAccount() {}
+  async importCookies() {}
+
   override listModels(): Promise<ModelInfo[]> {
     return Promise.resolve([
       {
@@ -33,15 +40,17 @@ class UiDriver extends FakeDriver {
         name: "Video model",
         kind: "video",
         ratios: ["16:9"],
-        durations: [8],
-        credits: 20,
+        resolutions: ["720p"],
+        durations: [4, 8],
+        credits: { "720p-4s": 10, "720p-8s": 20 },
         audio: true,
       },
     ]);
   }
   override async run(job: Job) {
     this.submitted.push(job);
-    const file = path.join(job.request.outDir!, job.id + ".png");
+    const video = job.request.type === "video";
+    const file = path.join(job.request.outDir!, job.id + (video ? ".mp4" : ".png"));
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(
       file,
@@ -50,7 +59,10 @@ class UiDriver extends FakeDriver {
         "base64",
       ),
     );
-    return { results: [{ path: file, type: "image" as const }], credits: 0 };
+    return {
+      results: [{ path: file, type: video ? ("video" as const) : ("image" as const) }],
+      credits: video ? 10 : 0,
+    };
   }
 }
 
@@ -80,6 +92,23 @@ describe.runIf(process.env.FLOWPILOT_UI_BROWSER_TEST === "1")("local workbench i
     await service?.stop();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("imports Cookie from admin and preserves mobile layout", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(service.url + "/admin");
+    await page.waitForFunction(() => !(document.getElementById("save") as HTMLButtonElement).disabled);
+    await page.locator("#cookies").fill("SID=example-test-cookie");
+    await page.locator("#save").click();
+    await page.waitForFunction(() => !(document.getElementById("save") as HTMLButtonElement).disabled);
+    expect(await page.locator("#cookies").inputValue()).toBe("");
+    expect(await page.locator("#notice").textContent()).toContain("Cookie");
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: "temp/admin-mobile.png", fullPage: true });
+    await page.close();
+  }, 20000);
 
   it("selects a real model and its ratios, submits once, previews and downloads the result", async () => {
     const page = await browser.newPage();
@@ -147,7 +176,7 @@ describe.runIf(process.env.FLOWPILOT_UI_BROWSER_TEST === "1")("local workbench i
     expect(attempts).toBe(1);
     expect(driver.submitted).toHaveLength(1); // Only the previous successful fake task.
     await page.close();
-  });
+  }, 20000);
 
   it("selects model menus with Enter when mouse clicks would silently dismiss them", async () => {
     const page = await browser.newPage();
@@ -182,4 +211,57 @@ describe.runIf(process.env.FLOWPILOT_UI_BROWSER_TEST === "1")("local workbench i
     });
     await page.close();
   }, 10000);
+
+  it("switches to video, requires credit consent and sends model-specific settings", async () => {
+    const page = await browser.newPage();
+    await page.goto(service.url + "/ui");
+    await page.waitForFunction(
+      () => !(document.getElementById("model") as HTMLSelectElement).disabled,
+    );
+    await page.locator("#type").selectOption("video");
+    expect(await page.locator("#model option").allTextContents()).toEqual(["Video model"]);
+    expect(await page.locator("#duration option").allTextContents()).toEqual(["4 秒", "8 秒"]);
+    expect(await page.locator("#submit").isDisabled()).toBe(true);
+    await page.locator("#outputs").selectOption("2");
+    expect(await page.locator("#model-note").textContent()).toContain("20");
+    await page.locator("#prompt").fill("A cat walking, slow camera move");
+    await page.locator("#accept-video").check();
+    const before = driver.submitted.length;
+    await page.locator("#submit").click();
+    await page.waitForFunction(() =>
+      document.querySelector("#gallery video")?.getAttribute("src")?.startsWith("blob:"),
+    );
+    expect(driver.submitted).toHaveLength(before + 1);
+    expect(driver.submitted.at(-1)!.request).toMatchObject({
+      type: "video",
+      model: "Video model",
+      duration: 4,
+      resolution: "720p",
+      ratio: "16:9",
+      outputs: 2,
+      maxCredits: 20,
+    });
+    expect(await page.locator("#gallery video").getAttribute("controls")).not.toBeNull();
+    const event = page.waitForEvent("download");
+    await page.getByRole("link", { name: "下载视频" }).click();
+    expect((await event).suggestedFilename()).toMatch(/\.mp4$/);
+    await page.locator("#type").selectOption("image");
+    expect(await page.locator("#video-settings").isHidden()).toBe(true);
+    expect(await page.locator("#max-credits").inputValue()).toBe("0");
+    await page.close();
+  }, 15000);
+
+  it("renders local Swagger docs without enabling API execution", async () => {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(service.url + "/docs");
+    await page.locator(".opblock").first().waitFor();
+    expect(await page.locator(".opblock").count()).toBeGreaterThanOrEqual(17);
+    await page.locator(".opblock-summary").filter({ hasText: "createJob" }).click();
+    expect(await page.getByRole("button", { name: "Try it out" }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: "Execute", exact: true }).count()).toBe(0);
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 15000);
 });

@@ -1,3 +1,4 @@
+import { AccountStore } from "../core/accounts.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -85,7 +86,7 @@ export interface StopDeps {
 }
 
 async function closeProfileChrome(): Promise<void> {
-  const running = await findChromeProcesses(profileDir());
+  const running = await findChromeProcesses(profileDir(new AccountStore().active()));
   if (running.length > 0) await closeChromeGracefully(running);
 }
 

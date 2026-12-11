@@ -7,6 +7,7 @@ import { FlowPilotError } from "../core/errors.js";
 import { profileDir as resolveProfileDir } from "../core/paths.js";
 import type { SessionStatus } from "../core/schemas.js";
 import { t } from "../i18n/index.js";
+import type { ImportedCookie } from "../core/cookies.js";
 import { closeChromeGracefully, findChromeProcesses } from "./processes.js";
 
 export interface SessionOptions {
@@ -207,6 +208,22 @@ export class BrowserSession {
     page.goto = (url, options) => goto(withEnglishUi(url), options);
     await this.applyWindowVisibility(page);
     return page;
+  }
+
+  async importCookies(cookies: ImportedCookie[]): Promise<void> {
+    const page = await this.page();
+    const context = page.context();
+    const previous = await context.cookies();
+    const domains = new Set(cookies.map(cookie => cookie.domain));
+    try {
+      for (const domain of domains) await context.clearCookies({ domain });
+      await context.addCookies(cookies);
+    } catch {
+      for (const domain of domains) await context.clearCookies({ domain });
+      await context.addCookies(previous.filter(cookie => domains.has(cookie.domain)));
+      throw new FlowPilotError("bad_request", "cli.error.server", { message: "Chrome 无法导入 Cookie，请检查格式。" });
+    }
+    await page.goto(FLOW_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => undefined);
   }
 
   private async applyWindowVisibility(page: Page): Promise<void> {

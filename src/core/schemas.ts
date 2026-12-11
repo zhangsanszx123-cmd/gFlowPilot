@@ -79,6 +79,8 @@ export type JobError = z.infer<typeof JobError>;
 
 export const Job = z.object({
   id: z.string(),
+  /** Profile at submission; legacy tasks belong to default. */
+  profile: z.string().optional(),
   request: QueueRequest,
   status: JobStatus,
   createdAt: z.string(),
