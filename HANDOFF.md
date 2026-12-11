@@ -1,6 +1,13 @@
 # 当前交接（2026-12-11）
 
+## Windows 双击启动
+
+- 根目录新增 `flow.bat`，自动进入脚本所在目录，检查 Node.js >=22.12 与 npm。缺少构建依赖或 Swagger 资源时执行 `npm ci`，随后 build、service start，并按实际配置端口打开工作台。已有服务复用，启动失败保留窗口显示错误。
+- 已从项目外目录实际执行成功，服务继续复用同一 PID，浏览器打开命令成功，健康检查 ok。模拟缺少 Node.js 时返回 1 并显示安装提示。构建与 diff 检查通过。本次按用户要求提交启动脚本与交接更新。
+
 ## Cookie 管理页更新
+
+- 本地 Cookie 迁移真实验证（用户询问本地能否实现后执行）：活动任务 0，原 profile 的 doctor 返回 signedIn=true。以 noDefaults 只读附着原 Chrome，将完整 Google cookies 在内存中经现有 parseCookies 校验后导入全新临时 Chrome profile。第一次额外使用 no-proxy-server 导致页面超时，去除此测试参数、使用系统默认代理重试后页面正常加载，但停在 `flow.google.com/about`、signedIn=false、项目链接 0、无网络错误。本轮完整 Cookie 迁移到本机独立 profile 亦未通过真实登录验收。未导入 Local Storage/IndexedDB，未提交生成，未修改原登录 Cookie，临时 profile 已关闭删除，真实 Cookie 值未输出或写入仓库文件。
 
 - 最新截图模型读取失败排查时，活动任务 0，CDP 只读确认 Flow 停在 `/about` 且显示 Sign in。源码补充默认项目入口的未登录错误（HTTP 409 login_required），以及首页已跳转项目时直接复用项目。typecheck、lint、build 通过，HTTP/账号测试 46/46（后续项目路径判断仅构建/typecheck/lint 验证）。首次真实模型重查在旧代码位置保护下超时。
 - 用户确认专用 Chrome 登录完成后，重新确认活动任务 0，已 stop/start 加载最终修正。真实 doctor 返回 signedIn=true、connected=true，`/models` HTTP 200 返回 3 个图片模型（Nano Banana 2 Lite、2.1、3）和 2 个视频模型（Omni 1.2 Flash、Veo 3.1 - Lite）。隔离 headless 浏览器访问真实工作台确认模型、比例下拉正常，图片提交按钮可用，切换视频显示对应模型，页面 JS 错误 0。仅读取/切换设置，未提交生成。模型读取已恢复；此结果来自手动浏览器登录，不代表 Cookie 导入真实登录验收通过。
