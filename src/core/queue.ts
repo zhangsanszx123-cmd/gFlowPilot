@@ -11,8 +11,10 @@ export const TERMINAL: JobStatus[] = ["done", "failed", "cancelled", "interrupte
 export class JobQueue extends EventEmitter {
   private processing: Promise<void> | undefined;
   private stopped = false;
-  private busy = false;
+  private readonly active = new Set<Promise<void>>();
+  private effectiveConcurrency: number;
   private tasks: (() => Promise<void>)[] = [];
+  private wakeResolver: (() => void) | undefined;
 
   constructor(
     private readonly driver: FlowDriver,
@@ -24,8 +26,11 @@ export class JobQueue extends EventEmitter {
      * that did not happen.
      */
     private readonly onModelReplaced?: (job: Job, from: string, to: string) => boolean | void,
+    /** Maximum jobs in flight. The service supplies the configured value; one keeps library callers compatible. */
+    private readonly concurrency = 1,
   ) {
     super();
+    this.effectiveConcurrency = concurrency;
     store.recoverInterrupted();
     this.schedule();
   }
@@ -71,7 +76,7 @@ export class JobQueue extends EventEmitter {
    * it had to wait for a running job.
    */
   async exclusive<T>(fn: () => Promise<T>): Promise<{ value: T; queued: boolean }> {
-    const queued = this.busy;
+    const queued = this.active.size > 0;
     const value = await new Promise<T>((resolve, reject) => {
       this.tasks.push(() => fn().then(resolve, reject));
       this.schedule();
@@ -82,7 +87,9 @@ export class JobQueue extends EventEmitter {
   /** Stops taking new jobs; resolves once the current one has finished. */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.wakeLoop();
     await this.processing;
+    await Promise.allSettled([...this.active]);
   }
 
   private change(id: string, patch: Partial<Job>): Job {
@@ -92,33 +99,66 @@ export class JobQueue extends EventEmitter {
   }
 
   private schedule(): void {
-    if (this.processing || this.stopped) return;
+    if (this.stopped) return;
+    if (this.processing) {
+      this.wakeLoop();
+      return;
+    }
     this.processing = new Promise<void>((resolve) => setImmediate(resolve))
       .then(() => this.loop())
       .finally(() => {
         this.processing = undefined;
+        if (!this.stopped && (this.tasks.length > 0 || this.nextQueued())) this.schedule();
       });
   }
 
   private async loop(): Promise<void> {
     while (!this.stopped) {
-      const task = this.tasks.shift();
-      if (task) {
-        await task();
+      if (this.tasks.length > 0) {
+        // Page-wide operations (models, projects, account changes) run only after every worker is idle,
+        // and ahead of generation jobs that are still queued.
+        if (this.active.size > 0) {
+          await Promise.allSettled([...this.active]);
+          continue;
+        }
+        await this.tasks.shift()!();
         continue;
       }
-      const next = this.store
-        .list()
-        .reverse()
-        .find((j) => j.status === "queued");
-      if (!next) return;
-      this.busy = true;
-      try {
-        await this.runJob(next);
-      } finally {
-        this.busy = false;
+
+      while (this.active.size < this.effectiveConcurrency && this.tasks.length === 0) {
+        const next = this.nextQueued();
+        if (!next) break;
+        const running = this.runJob(next).finally(() => this.active.delete(running));
+        this.active.add(running);
       }
+
+      if (this.active.size === 0) return;
+      await this.waitForJobOrWake();
     }
+  }
+
+  /** Wakes a loop that is waiting for a running job, so a newly queued job can fill an idle worker. */
+  private wakeLoop(): void {
+    const resolve = this.wakeResolver;
+    this.wakeResolver = undefined;
+    resolve?.();
+  }
+
+  private async waitForJobOrWake(): Promise<void> {
+    let wake!: () => void;
+    const signal = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    this.wakeResolver = wake;
+    await Promise.race([...this.active, signal]);
+    if (this.wakeResolver === wake) this.wakeResolver = undefined;
+  }
+
+  private nextQueued(): Job | undefined {
+    return this.store
+      .list()
+      .reverse()
+      .find((job) => job.status === "queued");
   }
 
   private async runJob(queued: Job): Promise<void> {
@@ -158,6 +198,13 @@ export class JobQueue extends EventEmitter {
       if (err instanceof FlowPilotError) {
         error = { code: err.code, message: err.message };
         this.logger?.error("job failed", { id: job.id, code: err.code, message: err.message });
+        if (err.code === "rate_limited" && this.effectiveConcurrency > 1) {
+          this.effectiveConcurrency = 1;
+          this.logger?.warn("Flow rate limit detected; concurrency reduced", {
+            configured: this.concurrency,
+            effective: this.effectiveConcurrency,
+          });
+        }
       } else {
         const original = err instanceof Error ? err.message : String(err);
         this.logger?.error("job failed", {

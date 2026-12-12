@@ -6,6 +6,7 @@ import { clickRobust, dismissOverlays } from "./overlays.js";
 import {
   RATIO_ICON,
   durationChips,
+  imageResolutionChips,
   modeButton,
   outputChip,
   ratioChip,
@@ -34,6 +35,15 @@ export interface WantedSettings {
   durationSec?: number;
 }
 
+/** Native image resolution used by every unattended image job. */
+export const DEFAULT_IMAGE_RESOLUTION = "1k";
+
+/** Reads both the old aria state and the new Material switch class used by Flow Agent. */
+export function agentToggleIsOn(ariaPressed: string | null, className: string | null): boolean {
+  if (ariaPressed !== null) return ariaPressed === "true";
+  return /(?:^|\s)checked(?:\s|$)/.test(className ?? "");
+}
+
 /** Flow's "Agent" mode hides the classic settings popover; turn it off if it is on. */
 export async function ensureClassicComposer(page: Page): Promise<void> {
   // The open Agent side panel replaces the composer (and its toggle): close it first.
@@ -49,13 +59,25 @@ export async function ensureClassicComposer(page: Page): Promise<void> {
       throw new FlowPilotError("agent_mode_on", "flow.gen.agentModeOn");
     }
   }
-  const toggle = selectors.agentToggle.locate(page).first();
-  const pressed = () => toggle.getAttribute("aria-pressed", { timeout: 1000 }).catch(() => null);
-  if ((await pressed()) !== "true") return;
+  const toggle = selectors.agentToggle.locate(page).filter({ visible: true }).first();
+  const isOn = async () =>
+    agentToggleIsOn(
+      await toggle.getAttribute("aria-pressed", { timeout: 1000 }).catch(() => null),
+      await toggle.getAttribute("class", { timeout: 1000 }).catch(() => null),
+    );
+  if (!(await isOn())) return;
   await clickRobust(toggle);
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
-    if ((await pressed()) === "false") return;
+    if (!(await isOn())) {
+      await selectors.settingsTrigger
+        .locate(page)
+        .filter({ visible: true })
+        .first()
+        .waitFor({ state: "visible", timeout: 3000 })
+        .catch(() => undefined);
+      return;
+    }
     await page.waitForTimeout(200);
   }
   throw new FlowPilotError("agent_mode_on", "flow.gen.agentModeOn");
@@ -163,6 +185,17 @@ async function readModelName(page: Page): Promise<string> {
     .name;
 }
 
+/** Selects native 1K explicitly so worker projects never inherit an exhausted 2K quota. */
+async function setImageResolution(page: Page): Promise<void> {
+  const all = imageResolutionChips(page).filter({ visible: true });
+  const target = exact(all, DEFAULT_IMAGE_RESOLUTION).first();
+  if (await isChecked(target)) return;
+  await pick(page, "image resolution", DEFAULT_IMAGE_RESOLUTION, target, all);
+  if (!(await isChecked(target))) {
+    throw notApplied(`image resolution should be ${DEFAULT_IMAGE_RESOLUTION}`);
+  }
+}
+
 /**
  * Selects `wanted`. When it is gone and a replacement is allowed, selects the next version of the same
  * family and returns it; otherwise throws, listing what Flow offers.
@@ -258,6 +291,7 @@ export async function applySettings(
     ? await chooseModel(page, request.model, options.allowModelReplacement === true)
     : {};
   const wantedModel = replaced ?? request.model;
+  if (request.type === "image") await setImageResolution(page);
   if (request.ratio) {
     await openRatioMenu(page);
     const ratios = Object.keys(RATIO_ICON);

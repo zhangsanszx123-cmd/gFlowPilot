@@ -54,6 +54,12 @@ export class RealFlowDriver implements FlowDriver {
   /** A job or the media list is using the page. */
   private running = 0;
   private turn: Promise<unknown> = Promise.resolve();
+  /** Serializes the final credit check, submit click and spend record across worker tabs. */
+  private spendTurn: Promise<unknown> = Promise.resolve();
+  /** Explicit project names/ids cannot safely be edited by two tabs at once. */
+  private readonly projectTurns = new Map<string, Promise<unknown>>();
+  private readonly freeWorkers: number[];
+  private readonly workerWaiters: ((worker: number) => void)[] = [];
   /** Sign-in state found by the last full doctor check. */
   private signedIn = false;
 
@@ -63,8 +69,11 @@ export class RealFlowDriver implements FlowDriver {
       headed: loadConfig().showBrowser,
     }),
     private readonly accountsStore = new AccountStore(),
-    private readonly sessionFactory = (profile: string) => new BrowserSession({ profile, headed: loadConfig().showBrowser }),
-  ) {}
+    private readonly sessionFactory = (profile: string) =>
+      new BrowserSession({ profile, headed: loadConfig().showBrowser }),
+  ) {
+    this.freeWorkers = Array.from({ length: loadConfig().concurrency }, (_, index) => index + 1);
+  }
 
   importCookies(cookies: import("../core/cookies.js").ImportedCookie[]): Promise<void> {
     if (this.running) throw this.busy();
@@ -76,8 +85,12 @@ export class RealFlowDriver implements FlowDriver {
     });
   }
 
-  currentProfile(): string { return this.accountsStore.active(); }
-  accounts() { return this.accountsStore.list(); }
+  currentProfile(): string {
+    return this.accountsStore.active();
+  }
+  accounts() {
+    return this.accountsStore.list();
+  }
 
   switchAccount(name: string): Promise<void> {
     ProfileName.parse(name);
@@ -114,12 +127,50 @@ export class RealFlowDriver implements FlowDriver {
     return result;
   }
 
-  /** Runs a job, or the media list, on the page: it counts as running from the moment it is asked for. */
-  private asJob<T>(fn: () => Promise<T>): Promise<T> {
+  private acquireWorker(): Promise<number> {
+    const worker = this.freeWorkers.shift();
+    return worker === undefined
+      ? new Promise((resolve) => this.workerWaiters.push(resolve))
+      : Promise.resolve(worker);
+  }
+
+  private releaseWorker(worker: number): void {
+    const waiter = this.workerWaiters.shift();
+    if (waiter) waiter(worker);
+    else this.freeWorkers.push(worker);
+  }
+
+  /** Runs a job in its own tab and worker project. */
+  private async asJob<T>(fn: (page: Page, worker: number) => Promise<T>): Promise<T> {
     this.running += 1;
-    return this.onPage(fn).finally(() => {
+    const worker = await this.acquireWorker();
+    let page: Page | undefined;
+    try {
+      page = await this.session.newPage();
+      return await fn(page, worker);
+    } finally {
+      await page?.close().catch(() => undefined);
+      this.releaseWorker(worker);
       this.running -= 1;
+    }
+  }
+
+  private serializeSpend<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.spendTurn.then(fn);
+    this.spendTurn = result.catch(() => undefined);
+    return result;
+  }
+
+  private onProject<T>(project: string, fn: () => Promise<T>): Promise<T> {
+    const key = project.trim().toLowerCase();
+    const previous = this.projectTurns.get(key) ?? Promise.resolve();
+    const result = previous.then(fn);
+    const tail = result.catch(() => undefined);
+    this.projectTurns.set(key, tail);
+    void tail.finally(() => {
+      if (this.projectTurns.get(key) === tail) this.projectTurns.delete(key);
     });
+    return result;
   }
 
   private busy(): FlowPilotError {
@@ -238,14 +289,23 @@ export class RealFlowDriver implements FlowDriver {
     onProgress?: (status: JobStatus) => void,
     onSpend?: (credits: number) => void,
   ): Promise<FlowJobResult> {
-    return this.asJob(() => {
-      if ((job.profile ?? "default") !== this.currentProfile()) {
-        throw new FlowPilotError("account_mismatch", "cli.error.server", { message: "Task belongs to another account. Switch to its profile before recovery." });
-      }
-      const { request } = job;
-      if (request.type === "download") return this.downloadMedia(request, onProgress);
-      return this.runJob(job, request, onProgress, onSpend);
-    });
+    if ((job.profile ?? "default") !== this.currentProfile()) {
+      return Promise.reject(
+        new FlowPilotError("account_mismatch", "cli.error.server", {
+          message: "Task belongs to another account. Switch to its profile before recovery.",
+        }),
+      );
+    }
+    const execute = () =>
+      this.asJob((page, worker) => {
+        const { request } = job;
+        if (request.type === "download") return this.downloadMedia(page, request, onProgress);
+        return this.runJob(page, worker, job, request, onProgress, onSpend);
+      });
+    const request = job.request;
+    return request.type !== "download" && request.project && request.newProject === undefined
+      ? this.onProject(request.project, execute)
+      : execute();
   }
 
   private remember(credits: number): FlowBalance {
@@ -270,18 +330,17 @@ export class RealFlowDriver implements FlowDriver {
   }
 
   listMedia(project?: string): Promise<{ project: ProjectRef; media: MediaInfo[] }> {
-    return this.asJob(async () => {
-      const page = await this.session.page();
+    return this.asJob(async (page) => {
       const opened = await this.openExistingProject(page, project);
       return { project: opened, media: await listMedia(page) };
     });
   }
 
   private async downloadMedia(
+    page: Page,
     request: MediaDownloadRequest,
     onProgress?: (status: JobStatus) => void,
   ): Promise<FlowJobResult> {
-    const page = await this.session.page();
     const project = await this.openExistingProject(page, request.project);
     onProgress?.("downloading");
     const file = await downloadMedia(page, project, request.mediaId, {
@@ -292,6 +351,8 @@ export class RealFlowDriver implements FlowDriver {
   }
 
   private async runJob(
+    page: Page,
+    worker: number,
     job: Job,
     request: JobRequest,
     onProgress?: (status: JobStatus) => void,
@@ -300,8 +361,7 @@ export class RealFlowDriver implements FlowDriver {
     const references = planReferences(request);
     assertFilesExist(references);
     const config = loadConfig();
-    const page = await this.session.page();
-    await this.openProjectFor(page, request.project, request.newProject);
+    await this.openProjectFor(page, request.project, request.newProject, worker);
     await ensureClassicComposer(page);
     await clearComposer(page);
 
@@ -309,11 +369,12 @@ export class RealFlowDriver implements FlowDriver {
     const { cost, model, modelReplaced } = await applySettings(page, request, {
       allowModelReplacement: request.modelFromConfig === true,
     });
-    checkSpend(cost, {
+    const limits = {
       maxCreditsPerJob: jobLimit(config.maxCreditsPerJob, request.maxCredits),
       monthlyCreditLimit: config.monthlyCreditLimit,
       ...(request.confirm ? { confirm: true } : {}),
-    });
+    };
+    checkSpend(cost, limits);
 
     await attachReferences(page, references, {
       acceptUploadRights: config.acceptUploadRights,
@@ -321,8 +382,12 @@ export class RealFlowDriver implements FlowDriver {
     });
     await fillPrompt(page, request.prompt);
     const before = await snapshotResults(page, request.type);
-    await submitGeneration(page);
-    recordSpend({ jobId: job.id, model, credits: cost, at: new Date().toISOString() });
+    await this.serializeSpend(async () => {
+      // A second check inside the submit lock prevents two workers from crossing the monthly limit together.
+      checkSpend(cost, limits);
+      await submitGeneration(page);
+      recordSpend({ jobId: job.id, model, credits: cost, at: new Date().toISOString() });
+    });
     onSpend?.(cost);
     const projectUrl = page.url();
     let items: ResultItem[] = [];
@@ -359,6 +424,16 @@ export class RealFlowDriver implements FlowDriver {
         ...(balance !== undefined ? { balance } : {}),
       };
     } catch (error) {
+      // Flow's image usage-limit card explicitly says the failed generation is not charged. Do not replace
+      // that accurate error with the generic post-submit warning that credits were spent.
+      if (
+        request.type === "image" &&
+        cost === 0 &&
+        error instanceof FlowPilotError &&
+        error.code === "rate_limited"
+      ) {
+        throw error;
+      }
       const reason = error instanceof Error ? error.message : String(error);
       // The media Flow already made can be downloaded by id instead of generated again.
       const media = items.flatMap((item) => (item.mediaId ? [item.mediaId] : [])).join(", ");
@@ -391,6 +466,7 @@ export class RealFlowDriver implements FlowDriver {
     page: Page,
     project: string | undefined,
     newProject?: true | string,
+    worker?: number,
   ): Promise<void> {
     if (newProject !== undefined) {
       await openHome(page);
@@ -402,12 +478,22 @@ export class RealFlowDriver implements FlowDriver {
       return;
     }
     await openHome(page);
-    if (PROJECT_PATH_RE.test(new URL(page.url()).pathname)) return;
     if (!(await isSignedIn(page))) {
       throw new FlowPilotError("login_required", "cli.error.server", {
-        message: "尚未登录 Flow。请在 FlowPilot 专用 Chrome 中完成 Google 登录，确认进入项目页后关闭窗口，再检查登录并刷新模型。",
+        message:
+          "尚未登录 Flow。请在 FlowPilot 专用 Chrome 中完成 Google 登录，确认进入项目页后关闭窗口，再检查登录并刷新模型。",
       });
     }
+    if (worker !== undefined) {
+      const name = `FlowPilot Worker ${worker}`;
+      const existing = (await listProjects(page)).find(
+        (candidate) => candidate.name.toLowerCase() === name.toLowerCase(),
+      );
+      if (existing) await openProject(page, existing.id);
+      else await createProject(page, name);
+      return;
+    }
+    if (PROJECT_PATH_RE.test(new URL(page.url()).pathname)) return;
     const first = (await listProjects(page))[0];
     if (first) await openProject(page, first.id);
     else await createProject(page);

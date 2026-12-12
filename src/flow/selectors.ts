@@ -24,6 +24,7 @@ export const BALANCE_RE = /([\d.,]+)\s+Google Flow credits?/i;
 export const PROJECT_LINK_CSS = 'a[href*="/project/"]';
 export const PROJECT_PATH_RE = /\/project\/([0-9a-f-]+)/i;
 export const OUTPUT_CHIP_RE = /^x[1-4]$/;
+export const IMAGE_RESOLUTION_RE = /^[12]k$/i;
 export const RESOLUTION_CHIP_RE = /^\d{3,4}p$/;
 export const DURATION_CHIP_RE = /^\d+s$/;
 export const FLOW_IMAGE_RE = /flow-content\.google\/image\/([0-9a-f-]+)/i;
@@ -38,7 +39,11 @@ export const GATED_TIER_RE = /upgrade/i;
 
 /** Failure banner text -> error code and i18n key, checked in order. */
 export const FAILURE_PATTERNS: { code: string; key: string; re: RegExp }[] = [
-  { code: "rate_limited", key: "flow.gen.rateLimited", re: /unusual activity|rate limit/i },
+  {
+    code: "rate_limited",
+    key: "flow.gen.rateLimited",
+    re: /unusual activity|rate limit|usage limit/i,
+  },
   {
     code: "credits_exhausted",
     key: "flow.gen.creditsExhausted",
@@ -52,7 +57,7 @@ export const FAILURE_PATTERNS: { code: string; key: string; re: RegExp }[] = [
   {
     code: "generation_failed",
     key: "flow.gen.failed",
-    re: /generation failed|couldn.?t generate|something went wrong/i,
+    re: /generation failed|failed to generate|couldn.?t generate|something went wrong/i,
   },
 ];
 
@@ -120,9 +125,9 @@ export const selectors = {
     locate: (page) => page.getByRole("button", { name: /back button/i }),
   },
   agentToggle: {
-    describe: 'Composer button named exactly "Agent" (aria-pressed true when agent mode is on)',
+    describe: 'Composer button named "Agent" or "Flow Agent"',
     locate: (page) =>
-      page.locator("flow-prompt-box").getByRole("button", { name: "Agent", exact: true }),
+      page.locator("flow-prompt-box").getByRole("button", { name: /^(?:Flow )?Agent$/ }),
   },
   agentPanel: {
     describe: "Agent chat side panel (flow-agent-panel); replaces flow-prompt-box while open",
@@ -300,6 +305,7 @@ export const ratioChip = (page: Page, ratio: string) =>
     page.getByRole("menuitemradio", { name: new RegExp(`^${ratio}(?:\\s|$)`) }),
   );
 export const resolutionChips = (page: Page) => chip(page, RESOLUTION_CHIP_RE);
+export const imageResolutionChips = (page: Page) => chip(page, IMAGE_RESOLUTION_RE);
 export const durationChips = (page: Page) => chip(page, DURATION_CHIP_RE);
 export const outputChip = (page: Page, n: number) => chip(page, new RegExp(`^x${n}$`));
 

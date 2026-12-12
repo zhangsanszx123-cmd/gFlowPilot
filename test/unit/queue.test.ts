@@ -53,6 +53,51 @@ describe("JobQueue", () => {
     expect(state.order).toEqual(jobs.map((j) => j.id));
   });
 
+  it("runs up to the configured number of jobs in parallel", async () => {
+    const { driver, state } = tracking(new FakeDriver({ delayMs: 30 }));
+    const queue = new JobQueue(driver, new JobStore(dir), undefined, undefined, 2);
+    const jobs = [1, 2, 3, 4].map(() => queue.enqueue(req));
+    await Promise.all(jobs.map((job) => queue.waitFor(job.id)));
+    expect(state.max).toBe(2);
+    expect(state.order).toEqual(jobs.map((job) => job.id));
+  });
+
+  it("fills an idle worker when another job is queued after processing started", async () => {
+    const { driver, state } = tracking(new FakeDriver({ delayMs: 40 }));
+    const queue = new JobQueue(driver, new JobStore(dir), undefined, undefined, 2);
+    const first = queue.enqueue(req);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = queue.enqueue(req);
+    await Promise.all([queue.waitFor(first.id), queue.waitFor(second.id)]);
+    expect(state.max).toBe(2);
+    expect(state.order).toEqual([first.id, second.id]);
+  });
+
+  it("reduces effective concurrency to one after Flow reports a rate limit", async () => {
+    let current = 0;
+    let calls = 0;
+    const starts: number[] = [];
+    const base = new FakeDriver();
+    const driver: FlowDriver = Object.create(base) as FlowDriver;
+    driver.run = async (job, progress) => {
+      current += 1;
+      starts.push(current);
+      const call = calls++;
+      try {
+        await new Promise((resolve) => setTimeout(resolve, call === 0 ? 5 : 30));
+        if (call === 0) throw new FlowPilotError("rate_limited", "flow.gen.rateLimited");
+        return await base.run(job, progress);
+      } finally {
+        current -= 1;
+      }
+    };
+    const queue = new JobQueue(driver, new JobStore(dir), undefined, undefined, 2);
+    const jobs = [1, 2, 3, 4].map(() => queue.enqueue(req));
+    await Promise.all(jobs.map((job) => queue.waitFor(job.id)));
+    expect(starts).toEqual([1, 2, 1, 1]);
+    expect((await queue.waitFor(jobs[0]!.id)).error?.code).toBe("rate_limited");
+  });
+
   it("runs an exclusive task after the running job, ahead of the queued ones, and says it waited", async () => {
     const { driver, state } = tracking(new FakeDriver({ delayMs: 30 }));
     const queue = new JobQueue(driver, new JobStore(dir));
@@ -66,6 +111,20 @@ describe("JobQueue", () => {
     await queue.waitFor(second.id);
     expect(task).toEqual({ value: "listed", queued: true });
     expect(state.order).toEqual([first.id, "task", second.id]);
+  });
+
+  it("waits for every parallel worker before an exclusive task", async () => {
+    const { driver, state } = tracking(new FakeDriver({ delayMs: 30 }));
+    const queue = new JobQueue(driver, new JobStore(dir), undefined, undefined, 2);
+    const jobs = [1, 2, 3].map(() => queue.enqueue(req));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const task = await queue.exclusive(() => {
+      state.order.push("task");
+      return Promise.resolve("listed");
+    });
+    await queue.waitFor(jobs[2]!.id);
+    expect(task).toEqual({ value: "listed", queued: true });
+    expect(state.order).toEqual([jobs[0]!.id, jobs[1]!.id, "task", jobs[2]!.id]);
   });
 
   it("runs an exclusive task at once when no job is running", async () => {
@@ -208,6 +267,22 @@ describe("JobQueue", () => {
     const store = new JobStore(dir);
     expect(store.get(first.id)?.status).toBe("done");
     expect(store.get(second.id)?.status).toBe("queued");
+  });
+
+  it("stop waits for every active parallel job and leaves later work queued", async () => {
+    const queue = new JobQueue(
+      new FakeDriver({ delayMs: 30 }),
+      new JobStore(dir),
+      undefined,
+      undefined,
+      2,
+    );
+    const jobs = [1, 2, 3].map(() => queue.enqueue(req));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await queue.stop();
+    const store = new JobStore(dir);
+    expect(jobs.slice(0, 2).map((job) => store.get(job.id)?.status)).toEqual(["done", "done"]);
+    expect(store.get(jobs[2]!.id)?.status).toBe("queued");
   });
 
   it("notes the model swap on the job and offers it to the configuration callback", async () => {

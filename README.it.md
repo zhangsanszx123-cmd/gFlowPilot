@@ -90,8 +90,8 @@ flowpilot video --prompt "Una cascata che scorre" --model "Omni 1.1 Flash" --res
 ### Progetti
 
 Un job gira in un progetto Flow. In un terminale, un job senza `--project` né `--new-project` chiede se continuare il
-progetto più recente o crearne uno nuovo, e Invio continua. Senza terminale (uno script, l'API HTTP) continua il
-progetto più recente.
+progetto più recente o crearne uno nuovo. I job non interattivi senza queste opzioni usano progetti persistenti
+`FlowPilot Worker 1..N`, uno per worker parallelo, così impostazioni e risultati non si mescolano.
 
 - `--project "Il mio progetto"`: Continua un progetto esistente, per nome o id
 - `--new-project "Il mio progetto"`: Crea un progetto nuovo con questo nome; `--new-project` da solo tiene il nome che
@@ -259,6 +259,7 @@ flowpilot config set outputDir ~/Video  # Cambia un'impostazione
 | `defaultVideoModel`  | (auto)                | Modello per i job video senza `--model`                                                                                        |
 | `defaultImageModel`  | (auto)                | Modello per i job image senza `--model`                                                                                        |
 | `outputs`            | 1                     | Output per job quando non ne sono richiesti (1–4)                                                                              |
+| `concurrency`        | 2                     | Job di generazione paralleli (1–3), ognuno in una scheda e un progetto isolati                                                |
 | `maxCreditsPerJob`   | 20                    | Limite di crediti per job                                                                                                      |
 | `monthlyCreditLimit` | 1000                  | Budget mensile di crediti                                                                                                      |
 | `locale`             | (auto)                | Lingua: `en` o `it`; rilevamento automatico dal sistema                                                                        |
@@ -270,7 +271,7 @@ flowpilot config set outputDir ~/Video  # Cambia un'impostazione
 
 Senza `defaultVideoModel` o `defaultImageModel` viene usato il modello già selezionato in Flow.
 
-Le modifiche a `idleMinutes`, `showBrowser` e `locale` valgono dal prossimo avvio del servizio (dopo `flowpilot stop` o una chiusura automatica). `defaultVideoModel`, `defaultImageModel` e `outputs` vengono lette a ogni job creato. FlowPilot riscrive `defaultVideoModel` e `defaultImageModel` quando Flow ritira il modello configurato e offre la versione successiva dello stesso nome; `outputs`, i limiti e la lingua li cambi solo tu.
+Le modifiche a `concurrency`, `idleMinutes`, `showBrowser` e `locale` valgono dal prossimo avvio del servizio (dopo `flowpilot stop` o una chiusura automatica). `defaultVideoModel`, `defaultImageModel` e `outputs` vengono lette a ogni job creato. FlowPilot riscrive `defaultVideoModel` e `defaultImageModel` quando Flow ritira il modello configurato e offre la versione successiva dello stesso nome; `outputs`, i limiti e la lingua li cambi solo tu. Se Flow segnala un limite di frequenza, il servizio riduce la concorrenza effettiva a uno fino al riavvio.
 
 ## Lingue
 

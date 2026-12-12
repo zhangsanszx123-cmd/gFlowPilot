@@ -114,6 +114,8 @@ export class BrowserSession {
   private readonly headed: boolean;
   private readonly chromePath: string | undefined;
   private browser: Browser | undefined;
+  private attaching: Promise<Browser> | undefined;
+  private readonly preparedPages = new WeakSet<Page>();
   /** True once FlowPilot has closed a Chrome that was already open on the profile, to restart it with a debug port. */
   private restartedProfileChrome = false;
 
@@ -170,6 +172,14 @@ export class BrowserSession {
 
   private async attach(): Promise<Browser> {
     if (this.browser?.isConnected()) return this.browser;
+    this.attaching ??= this.attachOnce().finally(() => {
+      this.attaching = undefined;
+    });
+    return this.attaching;
+  }
+
+  private async attachOnce(): Promise<Browser> {
+    if (this.browser?.isConnected()) return this.browser;
     const running = await findChromeProcesses(this.profileDir);
     const existingPort = running.length > 0 ? await readPort(this.profileDir) : undefined;
     let browser: Browser | undefined;
@@ -203,9 +213,23 @@ export class BrowserSession {
         .find((p) => p.url().includes("flow.google.com") || p.url().includes("labs.google")) ??
       context.pages()[0] ??
       (await context.newPage());
-    page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-    const goto = page.goto.bind(page);
-    page.goto = (url, options) => goto(withEnglishUi(url), options);
+    return this.preparePage(page);
+  }
+
+  /** Creates an isolated Flow work tab. Parallel jobs must never share the control tab returned by page(). */
+  async newPage(): Promise<Page> {
+    const browser = await this.attach();
+    const context = browser.contexts()[0] ?? (await browser.newContext());
+    return this.preparePage(await context.newPage());
+  }
+
+  private async preparePage(page: Page): Promise<Page> {
+    if (!this.preparedPages.has(page)) {
+      page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+      const goto = page.goto.bind(page);
+      page.goto = (url, options) => goto(withEnglishUi(url), options);
+      this.preparedPages.add(page);
+    }
     await this.applyWindowVisibility(page);
     return page;
   }
@@ -214,16 +238,20 @@ export class BrowserSession {
     const page = await this.page();
     const context = page.context();
     const previous = await context.cookies();
-    const domains = new Set(cookies.map(cookie => cookie.domain));
+    const domains = new Set(cookies.map((cookie) => cookie.domain));
     try {
       for (const domain of domains) await context.clearCookies({ domain });
       await context.addCookies(cookies);
     } catch {
       for (const domain of domains) await context.clearCookies({ domain });
-      await context.addCookies(previous.filter(cookie => domains.has(cookie.domain)));
-      throw new FlowPilotError("bad_request", "cli.error.server", { message: "Chrome 无法导入 Cookie，请检查格式。" });
+      await context.addCookies(previous.filter((cookie) => domains.has(cookie.domain)));
+      throw new FlowPilotError("bad_request", "cli.error.server", {
+        message: "Chrome 无法导入 Cookie，请检查格式。",
+      });
     }
-    await page.goto(FLOW_URL, { waitUntil: "domcontentloaded", timeout: 30000 }).catch(() => undefined);
+    await page
+      .goto(FLOW_URL, { waitUntil: "domcontentloaded", timeout: 30000 })
+      .catch(() => undefined);
   }
 
   private async applyWindowVisibility(page: Page): Promise<void> {

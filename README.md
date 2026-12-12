@@ -120,8 +120,8 @@ flowpilot video --prompt "A flowing waterfall" --model "Omni 1.1 Flash" --resolu
 ### Projects
 
 A job runs in a Flow project. In a terminal, a job with neither `--project` nor `--new-project` asks whether to
-continue the most recent project or start a new one, and Enter continues. Without a terminal (a script, the HTTP API)
-it continues the most recent project.
+continue the most recent project or start a new one. Unattended jobs without either option use persistent
+`FlowPilot Worker 1..N` projects, one per parallel worker, so settings and results cannot cross between jobs.
 
 - `--project "My project"`: Continue an existing project, by name or id
 - `--new-project "My project"`: Start a new project with this name; `--new-project` alone keeps the name Flow gives it
@@ -287,6 +287,7 @@ flowpilot config set outputDir ~/Videos # Change a setting
 | `defaultVideoModel`  | (auto)                | Model for video jobs without `--model`                                                                   |
 | `defaultImageModel`  | (auto)                | Model for image jobs without `--model`                                                                   |
 | `outputs`            | 1                     | Outputs per job when none is requested (1–4)                                                             |
+| `concurrency`        | 2                     | Parallel generation workers (1–3); each worker uses an isolated tab and project                          |
 | `maxCreditsPerJob`   | 20                    | Per-job credit limit                                                                                     |
 | `monthlyCreditLimit` | 1000                  | Monthly credit budget                                                                                    |
 | `locale`             | (auto)                | Language: `en` or `it`; auto-detect from system                                                          |
@@ -298,7 +299,7 @@ flowpilot config set outputDir ~/Videos # Change a setting
 
 With no `defaultVideoModel` or `defaultImageModel` the model already selected in Flow is used.
 
-Changes to `idleMinutes`, `showBrowser` and `locale` take effect the next time the service starts (after `flowpilot stop` or an idle shutdown). `defaultVideoModel`, `defaultImageModel` and `outputs` are read every time a job is created. FlowPilot writes `defaultVideoModel` and `defaultImageModel` back when Flow retires the configured model and offers the next version of the same name; `outputs`, the limits and the language are only ever changed by you.
+Changes to `concurrency`, `idleMinutes`, `showBrowser` and `locale` take effect the next time the service starts (after `flowpilot stop` or an idle shutdown). `defaultVideoModel`, `defaultImageModel` and `outputs` are read every time a job is created. FlowPilot writes `defaultVideoModel` and `defaultImageModel` back when Flow retires the configured model and offers the next version of the same name; `outputs`, the limits and the language are only ever changed by you. When Flow reports a rate limit, the running service lowers its effective concurrency to one until it restarts.
 
 ## Languages
 

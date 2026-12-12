@@ -17,7 +17,11 @@ import {
   classifyResultImg,
   resultId,
 } from "../../src/flow/results.js";
-import { diffSettings, optionNotAvailable } from "../../src/flow/settings-apply.js";
+import {
+  DEFAULT_IMAGE_RESOLUTION,
+  diffSettings,
+  optionNotAvailable,
+} from "../../src/flow/settings-apply.js";
 import { setLocale } from "../../src/i18n/index.js";
 
 describe("classifyResultImg", () => {
@@ -101,10 +105,12 @@ describe("resultId", () => {
 describe("classifyFailure", () => {
   it.each([
     ["We noticed unusual activity", "rate_limited"],
+    ["You've reached your usage limit. Please try again later.", "rate_limited"],
     ["You have run out of credits", "credits_exhausted"],
     ["This prompt violates our policy", "generation_blocked"],
     ["Sorry, I can't help with that", "generation_blocked"],
     ["Generation failed. Try again", "generation_failed"],
+    ["Sorry, this image failed to generate. You have not been charged.", "generation_failed"],
     ["Something went wrong", "generation_failed"],
   ])("%s -> %s", (text, code) => {
     expect(classifyFailure(text)?.code).toBe(code);
@@ -238,6 +244,12 @@ describe("diffSettings", () => {
     const video = { mode: "video", outputs: 1, resolution: "720p", durationSec: 8 } as const;
     expect(diffSettings({ mode: "video", outputs: 1 }, video)).toEqual([]);
     expect(diffSettings({ ...video, durationSec: 4 }, video)).toHaveLength(1);
+  });
+});
+
+describe("image resolution", () => {
+  it("uses native 1K for unattended image jobs", () => {
+    expect(DEFAULT_IMAGE_RESOLUTION).toBe("1k");
   });
 });
 

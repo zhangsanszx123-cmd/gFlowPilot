@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { diffSettings, pickReplacement, sameModel } from "../../src/flow/settings-apply.js";
+import {
+  agentToggleIsOn,
+  diffSettings,
+  pickReplacement,
+  sameModel,
+} from "../../src/flow/settings-apply.js";
+
+describe("Flow Agent switch compatibility", () => {
+  it("reads the legacy aria-pressed state", () => {
+    expect(agentToggleIsOn("true", "switch")).toBe(true);
+    expect(agentToggleIsOn("false", "switch checked")).toBe(false);
+  });
+
+  it("reads the current Material checked class when aria-pressed is absent", () => {
+    expect(agentToggleIsOn(null, "mat-mdc-tooltip-trigger switch checked")).toBe(true);
+    expect(agentToggleIsOn(null, "mat-mdc-tooltip-trigger switch")).toBe(false);
+  });
+});
 
 describe("retirement badge compatibility", () => {
   it("accepts old requests that include a retirement badge", () => {

@@ -53,23 +53,29 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   const token = ensureToken(configDir);
   const store = new JobStore(path.join(dataDir, "jobs"));
   const logger = createLogger({ dir: path.join(dataDir, "logs"), level: config.logLevel });
-  const queue = new JobQueue(driver, store, logger, (job, from, to) => {
-    // Flow retired the configured model: fix the configuration once, so the next job does not report it again.
-    const key = job.request.type === "video" ? "defaultVideoModel" : "defaultImageModel";
-    try {
-      // Someone else may have changed it while the job was running; their choice wins and is not overwritten.
-      if (loadConfig(configDir)[key] !== from) return false;
-      setConfigValue(key, to, configDir);
-      logger.info("configured model updated", { key, from, to });
-      return true;
-    } catch (error) {
-      logger.warn("configured model not updated", {
-        key,
-        reason: error instanceof Error ? error.message : String(error),
-      });
-      return false;
-    }
-  });
+  const queue = new JobQueue(
+    driver,
+    store,
+    logger,
+    (job, from, to) => {
+      // Flow retired the configured model: fix the configuration once, so the next job does not report it again.
+      const key = job.request.type === "video" ? "defaultVideoModel" : "defaultImageModel";
+      try {
+        // Someone else may have changed it while the job was running; their choice wins and is not overwritten.
+        if (loadConfig(configDir)[key] !== from) return false;
+        setConfigValue(key, to, configDir);
+        logger.info("configured model updated", { key, from, to });
+        return true;
+      } catch (error) {
+        logger.warn("configured model not updated", {
+          key,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      }
+    },
+    config.concurrency,
+  );
 
   let stopping: Promise<void> | undefined;
   let idleTimer: NodeJS.Timeout | undefined;

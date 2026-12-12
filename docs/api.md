@@ -253,7 +253,7 @@ Provide a JSON object with the following fields (from `JobRequest`):
 - `endFrame` (string, optional): Path to an ending frame image
 - `ingredients` (array of strings, optional): Reference images or media
 - `characters` (array of strings, optional): Reference characters
-- `project` (string, optional): Name or id of an existing project, as listed by `GET /projects`; a name that matches no project exactly is looked for as part of a project name. With neither `project` nor `newProject`, the job runs in the most recent project, or in a new one when the account has none
+- `project` (string, optional): Name or id of an existing project, as listed by `GET /projects`; a name that matches no project exactly is looked for as part of a project name. Jobs that omit both `project` and `newProject` use a persistent `FlowPilot Worker 1..N` project assigned to their parallel worker, which isolates their settings and results
 - `newProject` (`true` or string, optional): Runs the job in a new project: `true` keeps the name Flow gives it (the date and time), a string names it. Not together with `project`: the request fails with HTTP 400. If Flow does not save the name, the job fails with `project_not_renamed`
 - `outDir` (string, optional): Output directory path. Defaults to the configured output folder.
 - `upscale` (string, optional): Download quality: "original", "1080p" (the 2K upscale for images) or "4k". Left out, the best quality the user's Flow plan offers: 4K when the plan has it, else the 1080p/2K upscale, otherwise the original. A quality asked for is the only one tried: if Flow does not offer it, shows it disabled, or offers it only after a plan upgrade, the job fails with `download_tier_locked` or `upscale_unavailable` instead of downloading another quality
@@ -645,6 +645,7 @@ Retrieves current configuration values. Optional keys that are not set (`default
 {
   "outputDir": "C:\\Users\\me\\Documents\\FlowPilot",
   "outputs": 1,
+  "concurrency": 2,
   "maxCreditsPerJob": 20,
   "monthlyCreditLimit": 1000,
   "port": 47820,

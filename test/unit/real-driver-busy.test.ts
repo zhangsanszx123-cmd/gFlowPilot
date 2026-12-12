@@ -5,12 +5,12 @@ import { setLocale } from "../../src/i18n/index.js";
 describe("RealFlowDriver while a job uses the page", () => {
   beforeEach(() => setLocale("en"));
 
-  // The first page() call never resolves, so the media list keeps the page busy for the whole test.
+  // The work tab never resolves, so the media list keeps a worker busy for the whole test.
   const busyDriver = async () => {
     const page = { url: () => "https://flow.google.com/project/25b7a0e8?hl=en" };
-    let calls = 0;
     const session = {
-      page: () => (calls++ === 0 ? new Promise(() => undefined) : Promise.resolve(page)),
+      newPage: () => new Promise(() => undefined),
+      page: () => Promise.resolve(page),
       status: async () => ({ chromeRunning: true, connected: true, message: "Connected." }),
     };
     const driver = new RealFlowDriver(session as never);

@@ -33,6 +33,7 @@ describe("config", () => {
     expect(c.outputDir).toBe(defaultOutputDir());
     expect(c).toMatchObject({
       outputs: 1,
+      concurrency: 2,
       maxCreditsPerJob: 20,
       monthlyCreditLimit: 1000,
       port: 47820,
@@ -61,6 +62,7 @@ describe("config", () => {
 
   it("coerces values in setConfigValue", () => {
     expect(setConfigValue("port", "5001", dir).port).toBe(5001);
+    expect(setConfigValue("concurrency", "3", dir).concurrency).toBe(3);
     expect(setConfigValue("locale", "it", dir).locale).toBe("it");
     expect(getConfigValue("port", dir)).toBe(5001);
     expect(loadConfig(dir).locale).toBe("it");
@@ -91,6 +93,7 @@ describe("config", () => {
     expect(codeOf(() => setConfigValue("nope", "1", dir))).toBe("config_unknown_key");
     expect(codeOf(() => getConfigValue("nope", dir))).toBe("config_unknown_key");
     expect(codeOf(() => setConfigValue("outputs", "7", dir))).toBe("config_invalid");
+    expect(codeOf(() => setConfigValue("concurrency", "4", dir))).toBe("config_invalid");
     expect(codeOf(() => setConfigValue("port", "abc", dir))).toBe("config_invalid");
     expect(fs.existsSync(path.join(dir, "config.json"))).toBe(false);
   });

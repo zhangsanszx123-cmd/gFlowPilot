@@ -9,6 +9,8 @@ export const Config = z.object({
   defaultVideoModel: z.string().optional(),
   defaultImageModel: z.string().optional(),
   outputs: z.number().int().min(1).max(4).default(1),
+  /** Generation jobs allowed to run at once. FlowPilot supports up to three isolated workers. */
+  concurrency: z.number().int().min(1).max(3).default(2),
   maxCreditsPerJob: z.number().int().min(0).default(20),
   monthlyCreditLimit: z.number().int().min(0).default(1000),
   locale: z.string().optional(),
@@ -26,6 +28,7 @@ export type Config = z.infer<typeof Config>;
 // Fields whose raw string is parsed as a number; all others stay strings.
 const numericKeys = new Set<string>([
   "outputs",
+  "concurrency",
   "maxCreditsPerJob",
   "monthlyCreditLimit",
   "port",
